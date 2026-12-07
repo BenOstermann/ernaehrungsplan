@@ -1,5 +1,5 @@
 /* Service Worker: App funktioniert offline (außer KI-Check) */
-const CACHE = 'ernaehrung-v1.1.0';
+const CACHE = 'ernaehrung-v1.2.0';
 const CORE = [
   './', './index.html', './styles.css', './data.js', './app.js', './manifest.json',
   './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png'

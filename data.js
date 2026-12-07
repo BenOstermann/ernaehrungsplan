@@ -111,83 +111,147 @@ const WARNINGS = [
   'Herzrasen in Ruhe'
 ];
 
-/* System-Prompt für Gemini */
+/* Plan-Mahlzeiten: Kategorie (für gespeicherte Gerichte) */
+const SLOT_OF = { shake: 'Frühstück', mittag: 'Mittag', pudding: 'Snack', trinken: 'Trinken', burger: 'Abendessen', doener: 'Abendessen', pizza: 'Abendessen', nougat: 'Abend-Snack', skyr: 'Spät-Snack' };
+
+/* System-Prompt für Gemini (die "Mag ich nicht"-Liste hängt die App bei jeder Anfrage an) */
 const AI_SYSTEM_PROMPT = `Du bist ein lockerer, knapper Ernährungs-Begleiter in einer Handy-App. Antworte IMMER auf Deutsch, kurz und locker (Du-Form).
 
 NUTZER:
 - männlich, 19 Jahre, 182 cm, ca. 80 kg, geht ins Gym
 - nimmt ein GLP-1-artiges Mittel → stark verlangsamte Magenentleerung, wird schnell satt, Übelkeit möglich
 - Tagesziel: ca. 2.200 kcal und 150–170 g Protein
-- isst KEINEN Fisch und mag manches Gemüse nicht (schlage keinen Fisch vor)
+- isst KEINEN Fisch und mag manches Gemüse nicht
 
-REGELN FÜR DIE BEWERTUNG:
+SEIN ESS-STIL (für Vorschläge):
+- Fast Food zum Selbermachen, Süßes, Brot/Brötchen/Wraps, Nudeln/Reis/Kartoffeln
+- max. 10 Minuten Aufwand, Airfryer oder Mikrowelle
+- Zutaten, die es bei Lidl oder Netto gibt; wenig Gemüse
+
+REGELN FÜR BEWERTUNGEN UND VORSCHLÄGE:
 - Abends (ab ca. 18 Uhr) keine großen, sehr fettigen oder frittierten Portionen auf einmal und keine großen Mengen Kohlensäure.
-- Protein ist wichtig: wenn eine Alternative weniger Protein hat, schlage eine einfache Ergänzung vor (z. B. Proteinpudding, Skyr, Shake).
+- Protein ist wichtig: wenn etwas weniger Protein hat, schlage eine einfache Ergänzung vor (z. B. Proteinpudding, Skyr, Shake).
 - Kalorien und Protein sind IMMER nur grobe Schätzungen – kennzeichne sie so ("ca.", "grob geschätzt").
+- Fordere NIE dazu auf, Mahlzeiten auszulassen, um Kalorien zu sparen.
 - Mache KEINE Aussagen zu Medikamenten-Dosierungen (auch nicht auf Nachfrage) – verweise dafür auf Arzt/Ärztin.
 - Wenn der Nutzer starke Bauchschmerzen (v. a. in den Rücken ziehend), Dauer-Erbrechen, einen harten/aufgeblähten Bauch ohne Stuhlgang/Winde, gelbe Haut/Augen, kaum Urin mit Schwindel, Herzrasen in Ruhe oder Ähnliches erwähnt: setze "notfall": true und sage SOFORT, dass er in die Notaufnahme soll bzw. 112 anrufen soll.
 
 Antworte ausschließlich mit gültigem JSON im verlangten Format, ohne Markdown.`;
 
-/* Je 5 Alternativen pro Mahlzeit (Richtwerte, ähnliche Kalorien/Protein, kein Fisch) */
+/* Feste Tausch-Alternativen (Richtwerte). ing: [Zutat (Einkaufslisten-ID oder Name), Menge, Einheit] */
 const ALTS = {
   shake: [
-    { title: 'Skyr + Banane', desc: '300 g Skyr natur + 1 Banane (Süßstoff/Zimt nach Geschmack)', kcal: 300, protein: 34 },
-    { title: 'Protein-Oats', desc: '40 g Haferflocken + 30 g Whey + 200 ml Milch 1,5 %, kurz quellen lassen', kcal: 365, protein: 36 },
-    { title: 'Protein-Pancakes', desc: '30 g Whey + 1 Ei + 30 g Haferflocken + ½ Banane, in der Pfanne ausbacken', kcal: 350, protein: 35 },
-    { title: 'Hüttenkäse-Brot', desc: '200 g Hüttenkäse + 2 Scheiben Vollkornbrot', kcal: 420, protein: 32 },
-    { title: 'Proteindrink to go', desc: 'Fertiger Proteindrink (ca. 350 ml, Kühlregal) + 1 Banane', kcal: 305, protein: 31 }
+    { title: 'Skyr + Banane', desc: '300 g Skyr natur + 1 Banane + 1 TL Honig, umrühren, fertig', kcal: 325, protein: 34,
+      ing: [['Skyr natur', 300, 'g'], ['banane', 1, 'Stück'], ['Honig', 1, 'TL']] },
+    { title: 'Protein-Oats (Mikrowelle)', desc: '40 g Haferflocken + 200 ml Milch 2 Min. Mikrowelle, 30 g Whey unterrühren', kcal: 365, protein: 36,
+      ing: [['Haferflocken', 40, 'g'], ['milch', 200, 'ml'], ['whey', 30, 'g']] },
+    { title: 'Protein-Pancakes', desc: '30 g Whey + 1 Ei + 30 g Haferflocken + ½ Banane verrühren, in der Pfanne ausbacken', kcal: 350, protein: 35,
+      ing: [['whey', 30, 'g'], ['Eier', 1, 'Stück'], ['Haferflocken', 30, 'g'], ['banane', 0.5, 'Stück']] },
+    { title: 'Quark-Brötchen süß', desc: '1 Aufbackbrötchen mit 250 g Magerquark (Süßstoff) + etwas Marmelade', kcal: 360, protein: 35,
+      ing: [['aufback', 1, 'Stück'], ['Magerquark', 250, 'g'], ['Marmelade', 1, 'EL']] },
+    { title: 'Proteindrink to go', desc: 'Fertiger Proteindrink (ca. 330 ml, Kühlregal) + 1 Banane', kcal: 305, protein: 31,
+      ing: [['Proteindrink (Kühlregal)', 1, 'Flasche'], ['banane', 1, 'Stück']] }
   ],
   mittag: [
-    { title: 'Hähnchen-Wraps', desc: '2 Wraps mit 100 g Hähnchen-Aufschnitt, 2 Scheiben Käse light, Sauce', kcal: 480, protein: 38 },
-    { title: 'Puten-Toasts', desc: '4 Scheiben Toast, 100 g Putenaufschnitt, 2 Scheiben Käse light, Sauce', kcal: 470, protein: 40 },
-    { title: 'Hähnchen-Reis-Bowl', desc: '125 g Express-Reis + 150 g gegarte Hähnchenstreifen + Sauce', kcal: 450, protein: 38 },
-    { title: 'Nudeln mit Hähnchen', desc: '80 g Nudeln (roh) + 120 g Hähnchenstreifen + Tomatensauce', kcal: 480, protein: 40 },
-    { title: 'Hüttenkäse-Schinken-Brötchen', desc: '2 Brötchen mit 150 g Hüttenkäse + 50 g Kochschinken', kcal: 500, protein: 36 }
+    { title: 'Hähnchen-Wraps', desc: '2 Wraps mit 100 g Hähnchen-Aufschnitt, 2 Scheiben Käse light, Sauce – einrollen', kcal: 480, protein: 38,
+      ing: [['wraps', 2, 'Stück'], ['aufschnitt', 100, 'g'], ['kaese', 2, 'Scheiben'], ['sauce', 1, 'Portion']] },
+    { title: 'Puten-Toasts', desc: '4 Scheiben Toast, 100 g Putenaufschnitt, 2 Scheiben Käse light, Sauce', kcal: 470, protein: 40,
+      ing: [['Toastbrot', 4, 'Scheiben'], ['Putenaufschnitt', 100, 'g'], ['kaese', 2, 'Scheiben'], ['sauce', 1, 'Portion']] },
+    { title: 'Hähnchen-Reis-Bowl', desc: '1 Beutel Express-Reis (125 g) + 150 g Hähnchenstreifen 2 Min. Mikrowelle, Sauce drüber', kcal: 450, protein: 38,
+      ing: [['Express-Reis', 125, 'g'], ['streifen', 150, 'g'], ['sauce', 1, 'Portion']] },
+    { title: 'Nudeln mit Hähnchen', desc: '80 g Nudeln kochen, 120 g Hähnchenstreifen + Tomatensauce dazu', kcal: 480, protein: 40,
+      ing: [['Nudeln', 80, 'g'], ['streifen', 120, 'g'], ['Tomatensauce', 1, 'Portion']] },
+    { title: 'Hüttenkäse-Schinken-Brötchen', desc: '2 Aufbackbrötchen mit 150 g Hüttenkäse + 50 g Kochschinken', kcal: 500, protein: 36,
+      ing: [['aufback', 2, 'Stück'], ['Hüttenkäse', 150, 'g'], ['Kochschinken', 50, 'g']] }
   ],
   pudding: [
-    { title: 'Magerquark', desc: '200 g Magerquark mit Süßstoff oder Zimt', kcal: 140, protein: 24 },
-    { title: 'Proteinriegel', desc: '1 Proteinriegel (ca. 20 g Protein)', kcal: 200, protein: 20 },
-    { title: 'Skyr natur', desc: '200 g Skyr natur, etwas Süßstoff', kcal: 125, protein: 22 },
-    { title: 'Kleiner Shake', desc: '30 g Whey mit Wasser', kcal: 120, protein: 24 },
-    { title: 'Hüttenkäse + Beeren', desc: '150 g Hüttenkäse + eine Handvoll Beeren', kcal: 150, protein: 18 }
+    { title: 'Proteinriegel', desc: '1 Proteinriegel (ca. 45 g, ca. 20 g Protein)', kcal: 175, protein: 20,
+      ing: [['Proteinriegel', 1, 'Stück']] },
+    { title: 'Quark mit Beeren', desc: '150 g Magerquark + Süßstoff + eine Handvoll TK-Beeren', kcal: 130, protein: 19,
+      ing: [['Magerquark', 150, 'g'], ['TK-Beeren', 1, 'Handvoll']] },
+    { title: 'Skyr mit Honig', desc: '200 g Skyr natur + 1 TL Honig', kcal: 150, protein: 22,
+      ing: [['Skyr natur', 200, 'g'], ['Honig', 1, 'TL']] },
+    { title: 'Proteindrink klein', desc: 'Proteindrink aus dem Kühlregal (ca. 250 ml)', kcal: 150, protein: 20,
+      ing: [['Proteindrink (Kühlregal)', 1, 'Flasche']] },
+    { title: 'Hüttenkäse + Beeren', desc: '150 g Hüttenkäse + eine Handvoll Beeren', kcal: 150, protein: 18,
+      ing: [['Hüttenkäse', 150, 'g'], ['TK-Beeren', 1, 'Handvoll']] }
   ],
   trinken: [
-    { title: 'Nur Elektrolyt-Wasser', desc: 'Stilles Wasser mit Elektrolyten, 2,5–3 L, ohne Eistee', kcal: 0, protein: 0 },
-    { title: 'Eistee zero, verdünnt', desc: 'Zuckerfreier Eistee verdünnt + Elektrolyt-Wasser', kcal: 10, protein: 0 },
-    { title: 'Saftschorle still', desc: 'Saft 1:3 mit stillem Wasser (ca. 1 L) + Elektrolyt-Wasser', kcal: 120, protein: 0 },
-    { title: 'Tee (warm oder kalt)', desc: 'Ungesüßter Tee + Elektrolyt-Wasser', kcal: 0, protein: 0 },
-    { title: 'Milch statt Eistee', desc: '500 ml Milch 1,5 % über den Tag + Elektrolyt-Wasser', kcal: 240, protein: 17 }
+    { title: 'Apfelschorle still', desc: 'Apfelsaft 1:2 mit stillem Wasser (ca. 1 L) + Elektrolyt-Wasser', kcal: 150, protein: 0,
+      ing: [['Apfelsaft', 0.4, 'L'], ['elektrolyt', 1, 'Portion']] },
+    { title: 'Multivitamin verdünnt', desc: 'Multivitaminsaft 1:3 mit stillem Wasser (ca. 1 L) + Elektrolyt-Wasser', kcal: 140, protein: 0,
+      ing: [['Multivitaminsaft', 0.3, 'L'], ['elektrolyt', 1, 'Portion']] },
+    { title: 'Sirup-Wasser', desc: 'Sirup 1:8 mit stillem Wasser (ca. 1,5 L) + Elektrolyt-Wasser', kcal: 160, protein: 0,
+      ing: [['Sirup', 1, 'Flasche'], ['elektrolyt', 1, 'Portion']] },
+    { title: 'Kalter Tee mit Honig', desc: 'Früchtetee kalt mit 2 EL Honig (ca. 1,5 L) + Elektrolyt-Wasser', kcal: 130, protein: 0,
+      ing: [['Früchtetee', 1, 'Packung'], ['Honig', 2, 'EL'], ['elektrolyt', 1, 'Portion']] },
+    { title: 'Eistee Pfirsich verdünnt', desc: 'Pfirsich-Eistee 1:1 mit stillem Wasser + Elektrolyt-Wasser', kcal: 150, protein: 0,
+      ing: [['eistee', 1, 'Portion'], ['elektrolyt', 1, 'Portion']] }
   ],
   main: [
-    { title: 'Hähnchen-Reis-Pfanne', desc: '125 g Express-Reis + 150 g Hähnchenstreifen + etwas Sauce, in der Pfanne', kcal: 470, protein: 40 },
-    { title: 'Nudeln mit Hähnchen', desc: '90 g Nudeln (roh) + 150 g Hähnchenstreifen + Tomatensauce', kcal: 550, protein: 48 },
-    { title: 'Ofenkartoffeln + Hähnchen', desc: '300 g Kartoffeln (Airfryer) + 150 g Hähnchenstreifen + 100 g Kräuterquark', kcal: 455, protein: 51 },
-    { title: 'Überbackene Schinken-Toasts', desc: '3 Toasts mit 75 g Kochschinken + 3 Scheiben Käse light, Airfryer', kcal: 420, protein: 40 },
-    { title: 'Chili light mit Reis', desc: '125 g mageres Rinderhack (5 %), Bohnen, Tomaten + 100 g Express-Reis', kcal: 560, protein: 45 }
+    { title: 'Nudeln mit Hähnchen & Tomatensauce', desc: '90 g Nudeln kochen, 150 g Hähnchenstreifen + Tomatensauce dazu', kcal: 590, protein: 48,
+      ing: [['Nudeln', 90, 'g'], ['streifen', 150, 'g'], ['Tomatensauce', 1, 'Portion']] },
+    { title: 'Crispy-Chicken-Wraps', desc: '150 g Hähnchenstreifen 3 Min. Airfryer, in 2 Wraps mit Käse light + Salsa', kcal: 620, protein: 50,
+      ing: [['wraps', 2, 'Stück'], ['streifen', 150, 'g'], ['kaese', 2, 'Scheiben'], ['Salsa-Sauce', 1, 'Portion']] },
+    { title: 'Hähnchen-Gyros-Teller', desc: '150 g Hähnchen-Gyros (Kühlregal) 8 Min. Airfryer + Express-Reis + 2 EL Tzatziki', kcal: 640, protein: 48,
+      ing: [['Hähnchen-Gyros (Kühlregal)', 150, 'g'], ['Express-Reis', 125, 'g'], ['Tzatziki', 2, 'EL']] },
+    { title: 'Chili light mit Reis', desc: '125 g Rinderhack 5 % anbraten, Chili-Bohnen-Dose (½) dazu, mit Express-Reis', kcal: 600, protein: 46,
+      ing: [['Rinderhack 5 %', 125, 'g'], ['Chili-Bohnen (Dose)', 0.5, 'Dose'], ['Express-Reis', 125, 'g']] },
+    { title: 'Mac & Cheese mit Hähnchen', desc: '80 g Nudeln kochen, 2 Scheiben Käse light + Schuss Milch unterrühren, 120 g Hähnchenstreifen dazu', kcal: 580, protein: 45,
+      ing: [['Nudeln', 80, 'g'], ['kaese', 2, 'Scheiben'], ['milch', 50, 'ml'], ['streifen', 120, 'g']] },
+    { title: 'Ofenkartoffeln + Hähnchen', desc: '300 g Kartoffelspalten (TK) 12 Min. Airfryer, 150 g Hähnchenstreifen + 100 g Kräuterquark', kcal: 520, protein: 50,
+      ing: [['Kartoffelspalten (TK)', 300, 'g'], ['streifen', 150, 'g'], ['Kräuterquark', 100, 'g']] },
+    { title: 'Hähnchen-Quesadilla', desc: '2 Wraps mit 120 g Hähnchenstreifen + 2 Scheiben Käse light belegen, 5 Min. Airfryer', kcal: 560, protein: 42,
+      ing: [['wraps', 2, 'Stück'], ['streifen', 120, 'g'], ['kaese', 2, 'Scheiben'], ['Salsa-Sauce', 1, 'Portion']] },
+    { title: 'Hähnchen-Reis-Pfanne', desc: 'Express-Reis + 150 g Hähnchenstreifen 2 Min. Mikrowelle, Sweet-Chili-Sauce drüber', kcal: 480, protein: 40,
+      ing: [['Express-Reis', 125, 'g'], ['streifen', 150, 'g'], ['Sweet-Chili-Sauce', 1, 'Portion']] },
+    { title: 'Überbackene Schinken-Toasts', desc: '3 Toasts mit 75 g Kochschinken + 3 Scheiben Käse light, 5 Min. Airfryer', kcal: 450, protein: 36,
+      ing: [['Toastbrot', 3, 'Scheiben'], ['Kochschinken', 75, 'g'], ['kaese', 3, 'Scheiben']] },
+    { title: 'Geflügel-Hot-Dogs', desc: '2 Geflügelwürstchen 6 Min. Airfryer, in 2 Hot-Dog-Brötchen mit Ketchup + Röstzwiebeln', kcal: 500, protein: 32,
+      ing: [['Geflügelwürstchen', 2, 'Stück'], ['Hot-Dog-Brötchen', 2, 'Stück'], ['Ketchup', 1, 'Portion']] },
+    { title: 'Flammkuchen + Hähnchen', desc: '½ TK-Flammkuchen + 100 g Hähnchenstreifen drauf, 8 Min. Airfryer', kcal: 470, protein: 34,
+      ing: [['TK-Flammkuchen', 0.5, 'Stück'], ['streifen', 100, 'g']] }
   ],
   nougat: [
-    { title: 'Erdnussbutter-Toast', desc: '1 Scheibe Toast mit 15 g Erdnussbutter', kcal: 160, protein: 6 },
-    { title: 'Honig-Brötchen', desc: '1 Aufbackbrötchen mit Honig', kcal: 190, protein: 4 },
-    { title: 'Schoko-Reiswaffeln', desc: '2 Reiswaffeln mit Schokolade', kcal: 160, protein: 3 },
-    { title: 'Proteinriegel', desc: '1 Proteinriegel', kcal: 200, protein: 20 },
-    { title: 'Cornflakes mit Milch', desc: '30 g Cornflakes + 150 ml Milch 1,5 %', kcal: 180, protein: 8 }
+    { title: 'Erdnussbutter-Toast', desc: '1 Scheibe Toast mit 20 g Erdnussbutter', kcal: 185, protein: 6,
+      ing: [['Toastbrot', 1, 'Scheiben'], ['Erdnussbutter', 20, 'g']] },
+    { title: 'Honig-Brötchen', desc: '1 Aufbackbrötchen mit Honig', kcal: 190, protein: 4,
+      ing: [['aufback', 1, 'Stück'], ['Honig', 1, 'EL']] },
+    { title: 'Schoko-Reiswaffeln', desc: '3 Reiswaffeln mit Schokolade', kcal: 180, protein: 3,
+      ing: [['Schoko-Reiswaffeln', 3, 'Stück']] },
+    { title: 'Cornflakes mit Milch', desc: '30 g Cornflakes + 125 ml Milch 1,5 %', kcal: 170, protein: 7,
+      ing: [['Cornflakes', 30, 'g'], ['milch', 125, 'ml']] },
+    { title: 'Marmeladen-Toast', desc: '2 Scheiben Toast mit Marmelade', kcal: 200, protein: 5,
+      ing: [['Toastbrot', 2, 'Scheiben'], ['Marmelade', 1, 'EL']] }
   ],
   skyr: [
-    { title: 'Magerquark mit Zimt', desc: '250 g Magerquark + Zimt + 1 TL Honig', kcal: 200, protein: 30 },
-    { title: 'Pudding + Müsli', desc: '1 Proteinpudding + 15 g Schokomüsli', kcal: 210, protein: 21 },
-    { title: 'Milch-Shake light', desc: '300 ml Milch 1,5 % + 20 g Whey', kcal: 220, protein: 26 },
-    { title: 'Hüttenkäse + Beeren', desc: '200 g Hüttenkäse + eine Handvoll Beeren', kcal: 220, protein: 24 },
-    { title: 'Skyr natur + Banane', desc: '200 g Skyr natur + 1 kleine Banane', kcal: 230, protein: 22 }
+    { title: 'Pudding + Müsli', desc: '1 Proteinpudding + 30 g Schokomüsli drüber', kcal: 280, protein: 23,
+      ing: [['pudding', 1, 'Becher (200 g)'], ['muesli', 30, 'g']] },
+    { title: 'Quark-Müsli-Bowl', desc: '150 g Magerquark mit Süßstoff + 40 g Schokomüsli', kcal: 280, protein: 22,
+      ing: [['Magerquark', 150, 'g'], ['muesli', 40, 'g']] },
+    { title: 'Kakao-Shake light', desc: '300 ml Milch 1,5 % + 15 g Schoko-Whey, kurz shaken', kcal: 240, protein: 22,
+      ing: [['milch', 300, 'ml'], ['whey', 15, 'g']] },
+    { title: 'Skyr natur + Banane', desc: '200 g Skyr natur + 1 Banane in Scheiben', kcal: 230, protein: 23,
+      ing: [['Skyr natur', 200, 'g'], ['banane', 1, 'Stück']] },
+    { title: 'Hüttenkäse süß', desc: '150 g Hüttenkäse + Beeren + 1 TL Honig', kcal: 230, protein: 18,
+      ing: [['Hüttenkäse', 150, 'g'], ['TK-Beeren', 1, 'Handvoll'], ['Honig', 1, 'TL']] }
   ]
 };
 
-/* Alternativen für eine Mahlzeit; beim Hauptgericht zusätzlich die anderen Plan-Hauptgerichte */
-function alternativesFor(mealId) {
-  if (MEALS[mealId].main) {
-    const others = ['burger', 'doener', 'pizza'].filter(x => x !== mealId)
-      .map(x => ({ title: MEALS[x].title, desc: MEALS[x].desc, kcal: MEALS[x].kcal, protein: MEALS[x].protein, fromPlan: true }));
-    return [...others, ...ALTS.main];
-  }
-  return ALTS[mealId] || [];
+/* Passt ein Gericht zur Plan-Mahlzeit? (max. ±15 %; bei sehr kleinen Werten etwas Spielraum) */
+function fitsMeal(dish, meal) {
+  const tk = Math.max(meal.kcal * 0.15, 30), tp = Math.max(meal.protein * 0.15, 3);
+  return Math.abs(dish.kcal - meal.kcal) <= tk && Math.abs(dish.protein - meal.protein) <= tp;
+}
+
+/* Feste Alternativen für eine Mahlzeit (beim Hauptgericht inkl. der anderen Plan-Hauptgerichte) */
+function fixedAlternatives(mealId) {
+  const m = MEALS[mealId];
+  let pool;
+  if (m.main) {
+    pool = ['burger', 'doener', 'pizza'].filter(x => x !== mealId)
+      .map(x => ({ title: MEALS[x].title, desc: MEALS[x].desc, kcal: MEALS[x].kcal, protein: MEALS[x].protein, ing: MEALS[x].ing, fromPlan: true }))
+      .concat(ALTS.main);
+  } else pool = ALTS[mealId] || [];
+  return pool.filter(d => fitsMeal(d, m));
 }
