@@ -137,9 +137,10 @@ function viewHeute() {
       <div class="meal-time">${m.time === 'Tag' ? '💧' : esc(m.time)}${m.timeNote ? `<small>${esc(m.timeNote)}</small>` : ''}</div>
       <div class="meal-body">
         <div class="meal-title">${esc(sw ? sw.label : m.title)}</div>
-        <div class="meal-desc">${esc(sw ? 'statt: ' + m.title : m.desc)}</div>
-        <div class="meal-nums"><span class="n-kcal">${sw ? 'ca. ' : ''}${fmt(v.kcal)} kcal</span><span class="n-prot">${sw ? 'ca. ' : ''}${fmt(v.protein)} g Protein</span></div>
-        ${sw ? `<div class="swap-tag">${esc(sw.emoji || '🔁')} Ersatz (KI-Schätzung)<button class="x" data-unswap="${id}">rückgängig</button></div>` : ''}
+        <div class="meal-desc">${esc(sw ? (sw.desc || '') : m.desc)}</div>
+        <div class="meal-nums"><span class="n-kcal">${sw && !sw.alt ? 'ca. ' : ''}${fmt(v.kcal)} kcal</span><span class="n-prot">${sw && !sw.alt ? 'ca. ' : ''}${fmt(v.protein)} g Protein</span></div>
+        ${sw ? `<div class="swap-tag">${esc(sw.emoji || '🔁')} statt ${esc(m.title)}${sw.alt ? '' : ' · KI-Schätzung'}<button class="x" data-unswap="${id}">zurück zum Plan</button></div>` : ''}
+        <button class="alt-btn" data-alts="${id}">🔁 ${sw ? 'Andere Alternative' : 'Alternativen'}</button>
       </div>
       <button class="check ${done ? 'on' : ''}" data-eat="${id}" aria-label="${esc(m.title)} gegessen" aria-pressed="${done}">${CHECK_SVG}</button>
     </div>`;
@@ -162,14 +163,83 @@ function viewHeute() {
     </div>
     <div class="section-title">Tagesplan</div>
     ${meals}
-    <button class="btn ghost" data-nav="check">🔁 Mahlzeit tauschen? → KI-Check</button>
+    <button class="btn ghost" data-nav="check">🤖 Was anderes? → KI-Check</button>
   `;
+}
+
+/* ================= ALTERNATIVEN-FENSTER ================= */
+function diffTxt(n, unit) {
+  if (n === 0) return `±0 ${unit}`;
+  return `${n > 0 ? '+' : '−'}${fmt(Math.abs(n))} ${unit}`;
+}
+function openAlts(mealId) {
+  closeAlts(true);
+  const m = MEALS[mealId];
+  const rec = dayRecord();
+  const cur = rec.swap[mealId];
+  const opts = alternativesFor(mealId);
+  const optHtml = (o, i) => {
+    const sel = cur && cur.alt && cur.label === o.title;
+    const dk = o.kcal - m.kcal, dp = o.protein - m.protein;
+    return `<button class="alt-opt ${sel ? 'sel' : ''}" data-pick="${i}">
+      <span class="alt-txt"><span class="alt-title">${esc(o.title)}${o.fromPlan ? ' <span class="badge">aus dem Plan</span>' : ''}</span>
+      <span class="alt-desc">${esc(o.desc)}</span>
+      <span class="meal-nums"><span class="n-kcal">${fmt(o.kcal)} kcal</span><span class="n-prot">${fmt(o.protein)} g P</span><span class="muted">${diffTxt(dk, 'kcal')} · ${diffTxt(dp, 'g P')}</span></span></span>
+      <span class="radio">${sel ? CHECK_SVG : ''}</span>
+    </button>`;
+  };
+  const wrap = document.createElement('div');
+  wrap.id = 'altSheet';
+  wrap.innerHTML = `
+    <div class="sheet-bg" data-close></div>
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="Alternativen">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head"><div><div class="sheet-title">Alternativen</div><div class="muted small">${esc(m.time === 'Tag' ? 'Über den Tag' : m.time + ' Uhr')} · statt ${esc(m.title)}</div></div><button class="sheet-x" data-close aria-label="Schließen">×</button></div>
+      <button class="alt-opt ${!cur ? 'sel' : ''}" data-pick="plan">
+        <span class="alt-txt"><span class="alt-title">${esc(m.title)} <span class="badge">Plan</span></span><span class="alt-desc">${esc(m.desc)}</span>
+        <span class="meal-nums"><span class="n-kcal">${fmt(m.kcal)} kcal</span><span class="n-prot">${fmt(m.protein)} g P</span></span></span>
+        <span class="radio">${!cur ? CHECK_SVG : ''}</span>
+      </button>
+      ${opts.map(optHtml).join('')}
+      <p class="muted small center" style="margin:14px 0 4px">Werte sind Richtwerte. Noch was anderes? Nutz den KI-Check.</p>
+    </div>`;
+  document.body.appendChild(wrap);
+  document.body.classList.add('noscroll');
+  requestAnimationFrame(() => wrap.classList.add('open'));
+  wrap.addEventListener('click', (e) => {
+    if (e.target.closest('[data-close]')) { closeAlts(); return; }
+    const b = e.target.closest('[data-pick]');
+    if (!b) return;
+    const r = dayRecord();
+    if (b.dataset.pick === 'plan') { delete r.swap[mealId]; toast('Plan-Mahlzeit'); }
+    else {
+      const o = opts[Number(b.dataset.pick)];
+      r.swap[mealId] = { label: o.title, desc: o.desc, kcal: o.kcal, protein: o.protein, emoji: '🔁', alt: true };
+      toast(o.title + ' ✓');
+    }
+    save(); haptic(); closeAlts(); render();
+  });
+}
+function closeAlts(instant) {
+  const w = $('#altSheet');
+  document.body.classList.remove('noscroll');
+  if (!w) return;
+  if (instant) { w.remove(); return; }
+  w.classList.remove('open');
+  setTimeout(() => w.remove(), 250);
 }
 
 /* ================= ZUTATEN HEUTE ================= */
 function ingredientsForDay(di) {
   const map = new Map();
+  const rec = dayRecord();
+  const extra = [];
   planForDay(di).forEach(mid => {
+    const sw = rec.swap[mid];
+    if (sw) {
+      extra.push({ id: 'alt', key: 'alt|' + mid + '|' + sw.label, n: 1, unit: '', meals: [MEALS[mid].time === 'Tag' ? 'Trinken' : MEALS[mid].time], name: sw.label, qtyText: sw.desc || 'deine Alternative' });
+      return;
+    }
     MEALS[mid].ing.forEach(([id, n, unit]) => {
       const key = id + '|' + unit.replace(/^(Scheibe)$/, 'Scheiben');
       const u = unit === 'Scheibe' ? 'Scheiben' : unit;
@@ -183,7 +253,7 @@ function ingredientsForDay(di) {
     let unit = e.unit;
     if (unit === 'Scheiben' && e.n === 1) unit = 'Scheibe';
     return { ...e, name: s ? s.name : e.id, unit };
-  });
+  }).concat(extra);
 }
 function haveMap(di) {
   const h = state.have[di];
@@ -199,7 +269,7 @@ function viewZutaten() {
   const row = (i, on) => `
     <button class="item ${on ? 'on' : 'missing'}" data-have="${esc(i.key)}">
       <span class="box">${CHECK_SVG}</span>
-      <span class="txt"><div class="name">${esc(i.name)}</div><div class="qty">${esc(fmtQty(i.n, i.unit))} · für ${esc([...new Set(i.meals)].join(', '))}</div></span>
+      <span class="txt"><div class="name">${esc(i.name)}</div><div class="qty">${esc(i.qtyText || fmtQty(i.n, i.unit))} · für ${esc([...new Set(i.meals)].join(', '))}</div></span>
     </button>`;
   return `
     ${daySwitcher(di)}
@@ -448,7 +518,7 @@ function applyResult(kind) {
   if (r.type === 'swap') {
     const useAdj = r.ampel === 'gelb' && r.kcalAngepasst;
     rec.swap[r.meal] = {
-      label: r.label,
+      label: r.label, desc: 'KI-Check: ' + ({ gruen: 'passt', gelb: 'passt mit Anpassung', rot: 'lieber nicht' }[r.ampel]) + (r.anpassung ? ' – ' + r.anpassung : ''),
       kcal: useAdj ? r.kcalAngepasst : r.kcal,
       protein: useAdj ? (r.proteinAngepasst || r.protein) : r.protein,
       emoji: { gruen: '🟢', gelb: '🟡', rot: '🔴' }[r.ampel]
@@ -646,7 +716,7 @@ function viewEinstellungen() {
   `;
 }
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 
 const VIEWS = {
   heute: viewHeute, zutaten: viewZutaten, einkauf: viewEinkauf, check: viewCheck, mehr: viewMehr,
@@ -720,6 +790,8 @@ const AFTER = {
 
 /* ================= Klick-Delegation ================= */
 document.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-alts]');
+  if (a) { openAlts(a.dataset.alts); return; }
   const t = e.target.closest('[data-nav],[data-day],[data-eat],[data-unswap],[data-have],[data-shop],[data-mode],[data-apply]');
   if (!t) return;
   const d = t.dataset;
@@ -758,6 +830,11 @@ document.addEventListener('visibilitychange', () => {
   route = TITLES[r] ? r : 'heute';
   render();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloaded) { reloaded = true; location.reload(); }
+    });
+    navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
   }
 })();
