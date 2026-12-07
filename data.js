@@ -255,3 +255,145 @@ function fixedAlternatives(mealId) {
   } else pool = ALTS[mealId] || [];
   return pool.filter(d => fitsMeal(d, m));
 }
+
+/* ===== Supermarkt-Bereiche & Packungsgrößen ===== */
+const AREAS = ['Obst', 'Kühlregal', 'Brot', 'Tiefkühl', 'Trockenes', 'Getränke', 'Drogerie'];
+
+/* key -> Bereich + Packung { size, unit (wie im Rezept), name } */
+const ING = {
+  whey:        { area: 'Drogerie',  pack: { size: 750, unit: 'g', name: 'Dose' } },
+  milch:       { area: 'Kühlregal', pack: { size: 1000, unit: 'ml', name: 'Packung', label: '1 L' } },
+  banane:      { area: 'Obst' },
+  aufback:     { area: 'Brot',      pack: { size: 12, unit: 'Stück', name: 'Packung' } },
+  aufschnitt:  { area: 'Kühlregal', pack: { size: 100, unit: 'g', name: 'Packung' } },
+  kaese:       { area: 'Kühlregal', pack: { size: 10, unit: 'Scheiben', name: 'Packung' } },
+  streifen:    { area: 'Kühlregal', pack: { size: 150, unit: 'g', name: 'Packung' } },
+  burgerbr:    { area: 'Brot',      pack: { size: 4, unit: 'Stück', name: 'Packung' } },
+  wraps:       { area: 'Brot',      pack: { size: 6, unit: 'Stück', name: 'Packung' } },
+  pommes:      { area: 'Tiefkühl',  pack: { size: 750, unit: 'g', name: 'Beutel' } },
+  pizza:       { area: 'Tiefkühl',  pack: { size: 1, unit: 'Pizza', name: 'Pizza' } },
+  burgersauce: { area: 'Trockenes', pack: { size: 10, unit: 'Portion', name: 'Flasche' } },
+  knoblauch:   { area: 'Kühlregal', pack: { size: 10, unit: 'Portion', name: 'Flasche' } },
+  pudding:     { area: 'Kühlregal', pack: { size: 1, unit: 'Becher (200 g)', name: 'Becher', label: '200 g' } },
+  skyr:        { area: 'Kühlregal', pack: { size: 500, unit: 'g', name: 'Becher' } },
+  muesli:      { area: 'Trockenes', pack: { size: 375, unit: 'g', name: 'Packung' } },
+  nougat:      { area: 'Trockenes', pack: { size: 20, unit: 'Portion', name: 'Glas' } },
+  eistee:      { area: 'Getränke',  pack: { size: 1, unit: 'Portion', name: 'Flasche', label: '1,5 L' } },
+  elektrolyt:  { area: 'Drogerie',  pack: { size: 20, unit: 'Portion', name: 'Packung' } },
+  sauce:       { area: 'Trockenes', pack: { size: 10, unit: 'Portion', name: 'Flasche' } },
+  'Skyr natur':  { area: 'Kühlregal', pack: { size: 450, unit: 'g', name: 'Becher' } },
+  'Honig':       { area: 'Trockenes', pack: { size: 40, unit: 'TL', name: 'Glas', alt: { EL: 3 } } },
+  'Haferflocken':{ area: 'Trockenes', pack: { size: 500, unit: 'g', name: 'Packung' } },
+  'Eier':        { area: 'Kühlregal', pack: { size: 10, unit: 'Stück', name: 'Packung' } },
+  'Magerquark':  { area: 'Kühlregal', pack: { size: 500, unit: 'g', name: 'Becher' } },
+  'Marmelade':   { area: 'Trockenes', pack: { size: 20, unit: 'EL', name: 'Glas' } },
+  'Proteindrink (Kühlregal)': { area: 'Kühlregal', pack: { size: 1, unit: 'Flasche', name: 'Flasche' } },
+  'Toastbrot':   { area: 'Brot',      pack: { size: 20, unit: 'Scheiben', name: 'Packung' } },
+  'Putenaufschnitt': { area: 'Kühlregal', pack: { size: 100, unit: 'g', name: 'Packung' } },
+  'Express-Reis':{ area: 'Trockenes', pack: { size: 250, unit: 'g', name: 'Beutel' } },
+  'Nudeln':      { area: 'Trockenes', pack: { size: 500, unit: 'g', name: 'Packung' } },
+  'Tomatensauce':{ area: 'Trockenes', pack: { size: 4, unit: 'Portion', name: 'Glas' } },
+  'Hüttenkäse':  { area: 'Kühlregal', pack: { size: 200, unit: 'g', name: 'Becher' } },
+  'Kochschinken':{ area: 'Kühlregal', pack: { size: 100, unit: 'g', name: 'Packung' } },
+  'Proteinriegel': { area: 'Trockenes', pack: { size: 1, unit: 'Stück', name: 'Riegel' } },
+  'TK-Beeren':   { area: 'Tiefkühl',  pack: { size: 8, unit: 'Handvoll', name: 'Beutel' } },
+  'Apfelsaft':   { area: 'Getränke',  pack: { size: 1, unit: 'L', name: 'Flasche', label: '1 L' } },
+  'Multivitaminsaft': { area: 'Getränke', pack: { size: 1, unit: 'L', name: 'Flasche', label: '1 L' } },
+  'Sirup':       { area: 'Getränke',  pack: { size: 4, unit: 'Flasche', name: 'Flasche' } },
+  'Früchtetee':  { area: 'Getränke',  pack: { size: 7, unit: 'Packung', name: 'Packung' } },
+  'Salsa-Sauce': { area: 'Trockenes', pack: { size: 5, unit: 'Portion', name: 'Glas' } },
+  'Hähnchen-Gyros (Kühlregal)': { area: 'Kühlregal', pack: { size: 400, unit: 'g', name: 'Packung' } },
+  'Tzatziki':    { area: 'Kühlregal', pack: { size: 10, unit: 'EL', name: 'Becher' } },
+  'Rinderhack 5 %': { area: 'Kühlregal', pack: { size: 400, unit: 'g', name: 'Packung' } },
+  'Chili-Bohnen (Dose)': { area: 'Trockenes', pack: { size: 1, unit: 'Dose', name: 'Dose' } },
+  'Kartoffelspalten (TK)': { area: 'Tiefkühl', pack: { size: 750, unit: 'g', name: 'Beutel' } },
+  'Kräuterquark':{ area: 'Kühlregal', pack: { size: 250, unit: 'g', name: 'Becher' } },
+  'Sweet-Chili-Sauce': { area: 'Trockenes', pack: { size: 10, unit: 'Portion', name: 'Flasche' } },
+  'Geflügelwürstchen': { area: 'Kühlregal', pack: { size: 6, unit: 'Stück', name: 'Packung' } },
+  'Hot-Dog-Brötchen': { area: 'Brot', pack: { size: 6, unit: 'Stück', name: 'Packung' } },
+  'Ketchup':     { area: 'Trockenes', pack: { size: 15, unit: 'Portion', name: 'Flasche' } },
+  'TK-Flammkuchen': { area: 'Tiefkühl', pack: { size: 1, unit: 'Stück', name: 'Flammkuchen' } },
+  'Erdnussbutter': { area: 'Trockenes', pack: { size: 350, unit: 'g', name: 'Glas' } },
+  'Schoko-Reiswaffeln': { area: 'Trockenes', pack: { size: 10, unit: 'Stück', name: 'Packung' } },
+  'Cornflakes':  { area: 'Trockenes', pack: { size: 375, unit: 'g', name: 'Packung' } }
+};
+
+/* Bereich für unbekannte Zutaten (z. B. aus KI-Ideen) raten */
+function guessArea(name) {
+  const n = String(name).toLowerCase();
+  if (/whey|proteinpulver|elektrolyt|drogerie/.test(n)) return 'Drogerie';
+  if (/^tk|tiefkühl|pommes|pizza|frost|wedges|nuggets/.test(n)) return 'Tiefkühl';
+  if (/käse|quark|skyr|joghurt|milch|hähnchen|huhn|chicken|pute|schinken|wurst|hack|\beier?\b|sahne|tzatziki|aufschnitt|gyros|frischkäse|mozzarella|feta|butter/.test(n)) return 'Kühlregal';
+  if (/brot|brötchen|toast|wrap|tortilla|bagel|baguette|fladen|bun/.test(n)) return 'Brot';
+  if (/banane|apfel\b|äpfel|beere|obst|salat|gurke|tomate\b|tomaten\b|kartoffel|zitrone|kiwi|avocado|zwiebel|paprika|mais\b/.test(n)) return 'Obst';
+  if (/saft|tee\b|wasser|eistee|cola|sirup|limo/.test(n)) return 'Getränke';
+  return 'Trockenes';
+}
+
+/* ===== Vorkochen: zusätzliche Zutaten ===== */
+Object.assign(ING, {
+  'Hähnchenbrustfilet': { area: 'Kühlregal', pack: { size: 400, unit: 'g', name: 'Packung' } },
+  'Reis':               { area: 'Trockenes', pack: { size: 1000, unit: 'g', name: 'Packung', label: '1 kg' } },
+  'Teriyaki-Sauce':     { area: 'Trockenes', pack: { size: 250, unit: 'ml', name: 'Flasche' } },
+  'Passierte Tomaten':  { area: 'Trockenes', pack: { size: 500, unit: 'g', name: 'Packung' } },
+  'Parmesan (gerieben)':{ area: 'Kühlregal', pack: { size: 100, unit: 'g', name: 'Beutel' } },
+  'Kidneybohnen':       { area: 'Trockenes', pack: { size: 250, unit: 'g', name: 'Dose', label: '250 g Abtropfgewicht' } },
+  'Curry-Sauce (Glas)': { area: 'Trockenes', pack: { size: 400, unit: 'ml', name: 'Glas' } },
+  'Kartoffeln':         { area: 'Obst',      pack: { size: 1500, unit: 'g', name: 'Netz', label: '1,5 kg' } }
+});
+
+/* ===== Vorkochen: 6 eingebaute Meal-Prep-Gerichte (Werte pro Box) =====
+   base: Beilage, die parallel läuft (g pro Box) · active: Arbeitsschritte · finish: Portionieren */
+const PREP_BASE = {
+  reis: { dur: 15, name: 'Reis', text: (g) => `Reis: ${g} g mit ${g * 2} ml Wasser und 1 TL Salz in einen großen Topf, aufkochen, dann zugedeckt 12 Min. leise köcheln. Herd aus, Deckel drauf lassen.` },
+  nudeln: { dur: 14, name: 'Nudeln', text: (g) => `Großen Topf Wasser aufsetzen, gut salzen. Wenn es kocht: ${g} g Nudeln rein – 1 Min. kürzer als auf der Packung, dann matschen sie beim Aufwärmen nicht.` },
+  kartoffeln: { dur: 22, name: 'Kartoffeln', text: (g) => `${g} g Kartoffeln waschen, in Spalten schneiden, mit 1 EL Öl, Salz und Paprika mischen und bei 200 °C für 20–22 Min. in Airfryer oder Ofen (Mitte einmal schütteln).` }
+};
+const PREP_DISHES = [
+  { id: 'teriyaki', title: 'Chicken-Teriyaki-Reis', desc: 'Hähnchen in Teriyaki-Sauce mit Reis', kcal: 575, protein: 43,
+    ing: [['Hähnchenbrustfilet', 150, 'g'], ['Reis', 100, 'g'], ['Teriyaki-Sauce', 30, 'ml']],
+    base: { reis: 100 },
+    active: [
+      { dur: 8, text: (n) => `Hähnchen (${150 * n} g) in Würfel schneiden und in der großen Pfanne mit etwas Öl 6–8 Min. rundum braten, bis innen nichts mehr rosa ist.` },
+      { dur: 2, text: (n) => `${30 * n} ml Teriyaki-Sauce dazu und 1–2 Min. einkochen lassen.` }
+    ],
+    finish: (n) => `Teriyaki-Hähnchen mit Reis auf ${n} ${n === 1 ? 'Box' : 'Boxen'} verteilen.` },
+  { id: 'bolognese', title: 'Nudeln Bolognese', desc: 'Mageres Rinderhack, Tomatensauce, Parmesan', kcal: 575, protein: 43,
+    ing: [['Nudeln', 90, 'g'], ['Rinderhack 5 %', 125, 'g'], ['Passierte Tomaten', 150, 'g'], ['Parmesan (gerieben)', 10, 'g']],
+    base: { nudeln: 90 },
+    active: [
+      { dur: 7, text: (n) => `${125 * n} g Rinderhack im zweiten Topf ohne Öl krümelig braten (6–7 Min.).` },
+      { dur: 10, text: (n) => `${150 * n} g passierte Tomaten, Salz, Pfeffer und Oregano dazu. 10 Min. leise köcheln lassen.` }
+    ],
+    finish: (n) => `Nudeln abgießen, mit der Bolognese mischen und auf ${n} ${n === 1 ? 'Box' : 'Boxen'} verteilen, je 10 g Parmesan drüber.` },
+  { id: 'burrito', title: 'Burrito-Bowl', desc: 'Hähnchen, Reis, Bohnen, Salsa, Käse light', kcal: 550, protein: 47,
+    ing: [['Hähnchenbrustfilet', 130, 'g'], ['Reis', 80, 'g'], ['Kidneybohnen', 60, 'g'], ['Salsa-Sauce', 1, 'Portion'], ['kaese', 1, 'Scheiben']],
+    base: { reis: 80 },
+    active: [
+      { dur: 8, text: (n) => `Hähnchen (${130 * n} g) würfeln, mit Paprikapulver und etwas Kreuzkümmel würzen, 6–8 Min. durchbraten.` },
+      { dur: 2, text: (n) => `${60 * n} g Kidneybohnen abspülen und 1–2 Min. mit in die Pfanne.` }
+    ],
+    finish: (n) => `Reis, Hähnchen und Bohnen auf ${n} ${n === 1 ? 'Box' : 'Boxen'} verteilen. Salsa und je 1 Scheibe Käse light obendrauf.` },
+  { id: 'gyros', title: 'Gyros mit Reis', desc: 'Hähnchen-Gyros, Reis, Tzatziki separat', kcal: 600, protein: 43,
+    ing: [['Hähnchen-Gyros (Kühlregal)', 170, 'g'], ['Reis', 80, 'g'], ['Tzatziki', 3, 'EL']],
+    base: { reis: 80 },
+    active: [
+      { dur: 10, text: (n) => `${170 * n} g Hähnchen-Gyros in der Pfanne 8–10 Min. kräftig braten, bis es überall durch und leicht knusprig ist.` }
+    ],
+    finish: (n) => `Gyros und Reis auf ${n} ${n === 1 ? 'Box' : 'Boxen'} verteilen. Tzatziki erst beim Essen dazu – nicht mit aufwärmen.` },
+  { id: 'curry', title: 'Chicken-Curry mit Reis', desc: 'Mildes Curry aus dem Glas, Hähnchen, Reis', kcal: 565, protein: 42,
+    ing: [['Hähnchenbrustfilet', 150, 'g'], ['Reis', 80, 'g'], ['Curry-Sauce (Glas)', 100, 'ml']],
+    base: { reis: 80 },
+    active: [
+      { dur: 8, text: (n) => `Hähnchen (${150 * n} g) würfeln und 6–8 Min. braten.` },
+      { dur: 4, text: (n) => `${100 * n} ml Curry-Sauce dazu und 3–4 Min. köcheln.` }
+    ],
+    finish: (n) => `Curry mit Reis auf ${n} ${n === 1 ? 'Box' : 'Boxen'} verteilen.` },
+  { id: 'kartoffel', title: 'Kartoffel-Hähnchen-Box', desc: 'Ofenkartoffeln, Hähnchen, Kräuterquark separat', kcal: 510, protein: 50,
+    ing: [['Kartoffeln', 300, 'g'], ['Hähnchenbrustfilet', 150, 'g'], ['Kräuterquark', 100, 'g']],
+    base: { kartoffeln: 300 },
+    active: [
+      { dur: 8, text: (n) => `Hähnchen (${150 * n} g) würfeln, mit Salz und Paprika würzen und 6–8 Min. durchbraten.` }
+    ],
+    finish: (n) => `Kartoffeln und Hähnchen auf ${n} ${n === 1 ? 'Box' : 'Boxen'} verteilen. Kräuterquark separat in kleine Dosen – kalt dazu essen.` }
+];
