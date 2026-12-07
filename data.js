@@ -397,3 +397,194 @@ const PREP_DISHES = [
     ],
     finish: (n) => `Kartoffeln und Hähnchen auf ${n} ${n === 1 ? 'Box' : 'Boxen'} verteilen. Kräuterquark separat in kleine Dosen – kalt dazu essen.` }
 ];
+
+/* ===== "Mag ich nicht": Oberbegriffe, die auch Unterarten treffen ===== */
+const DISLIKE_SYN = {
+  'hähnchen': ['chicken', 'huhn', 'hühn', 'geflügel'],
+  'käse': ['cheese', 'mozzarella', 'parmesan', 'gouda', 'feta', 'emmentaler', 'cheddar'],
+  'banane': ['banana'],
+  'fisch': ['lachs', 'thunfisch', 'tunfisch', 'garnele', 'shrimp', 'scampi', 'forelle', 'hering', 'makrele', 'kabeljau', 'seelachs', 'sardine', 'surimi'],
+  'schwein': ['schinken', 'speck', 'bacon', 'salami'],
+  'rind': ['beef'],
+  'milch': ['milk'],
+  'ei': ['eier']
+};
+
+/* ===== Ersatz-Tabelle (offline) =====
+   key -> { ref: Bezugsmenge mit Nährwerten, opts: Ersatz für genau diese Menge }
+   words: [Suchmuster, Ersatztext] für Titel, Beschreibung und Kochschritte */
+const CHICKEN_WORDS = (compound, solo) => [['Hähnchen(?=[-a-zäöü])', compound], ['Chicken(?=[-a-z])', compound], ['Hähnchen', solo], ['Chicken', solo]];
+const SUBS = {
+  banane: { ref: { n: 1, unit: 'Stück', kcal: 105, protein: 1 }, opts: [
+    { name: 'Apfel', ing: [['Apfel', 1, 'Stück']], kcal: 80, protein: 0, words: [['Bananen?', 'Apfel']] },
+    { name: '2 Reiswaffeln mit Honig', ing: [['Reiswaffeln', 2, 'Stück'], ['Honig', 1, 'TL']], kcal: 80, protein: 1, words: [['(?:1|eine) Banane(?: in Scheiben)?', '2 Reiswaffeln mit Honig'], ['½ Banane', '1 Reiswaffel'], ['Bananen?', 'Reiswaffeln']] },
+    { name: 'Haferflocken', ing: [['Haferflocken', 25, 'g']], kcal: 95, protein: 3, words: [['(?:1|eine) Banane(?: in Scheiben)?', '25 g Haferflocken'], ['Bananen?', 'Haferflocken']] },
+    { name: '2 Kiwis', ing: [['Kiwi', 2, 'Stück']], kcal: 85, protein: 2, words: [['(?:1|eine) Banane(?: in Scheiben)?', '2 Kiwis'], ['Bananen?', 'Kiwi']] }
+  ] },
+  kaese: { ref: { n: 1, unit: 'Scheiben', kcal: 50, protein: 6 }, opts: [
+    { name: 'Frischkäse light', ing: [['Frischkäse light', 20, 'g']], kcal: 35, protein: 2, words: [['Käse light', 'Frischkäse light']] },
+    { name: 'Mozzarella light', ing: [['Mozzarella light', 25, 'g']], kcal: 40, protein: 5, words: [['Scheiben? Käse light', 'Mozzarella light'], ['Käse light', 'Mozzarella light'], ['Käse', 'Mozzarella']] },
+    { name: 'Kräuterquark', ing: [['Kräuterquark', 30, 'g']], kcal: 35, protein: 3, words: [['(\\d+) Scheiben? Käse light', (m, n) => `${n * 30} g Kräuterquark`], ['Käse light', 'Kräuterquark'], ['Mac & Cheese', 'Quark-Nudeln'], ['Käse', 'Quark']] },
+    { name: 'Putenaufschnitt', ing: [['Putenaufschnitt', 25, 'g']], kcal: 27, protein: 5, words: [['(\\d+) Scheiben? Käse light', (m, n) => `${n * 25} g Putenaufschnitt`], ['Käse light', 'Putenaufschnitt'], ['Käse', 'Pute']] }
+  ] },
+  aufschnitt: { ref: { n: 100, unit: 'g', kcal: 105, protein: 21 }, opts: [
+    { name: 'Putenaufschnitt', ing: [['Putenaufschnitt', 100, 'g']], kcal: 105, protein: 21, words: [['Hähnchenbrust-Aufschnitt', 'Putenaufschnitt'], ['Hähnchen-Aufschnitt', 'Putenaufschnitt'], ...CHICKEN_WORDS('Puten', 'Pute')] },
+    { name: 'Kochschinken', ing: [['Kochschinken', 100, 'g']], kcal: 110, protein: 19, words: [['Hähnchenbrust-Aufschnitt', 'Kochschinken'], ['Hähnchen-Aufschnitt', 'Kochschinken'], ...CHICKEN_WORDS('Schinken', 'Schinken')] },
+    { name: 'Hüttenkäse', ing: [['Hüttenkäse', 150, 'g']], kcal: 150, protein: 18, words: [['\\d+ g Hähnchenbrust-Aufschnitt', '150 g Hüttenkäse'], ['Hähnchenbrust-Aufschnitt', 'Hüttenkäse'], ...CHICKEN_WORDS('Hüttenkäse', 'Hüttenkäse')] }
+  ] },
+  streifen: { ref: { n: 150, unit: 'g', kcal: 165, protein: 33 }, opts: [
+    { name: 'Putenstreifen', ing: [['Putenstreifen gegart', 150, 'g']], kcal: 160, protein: 33, words: [['Hähnchenbrust-Streifen', 'Putenstreifen'], ...CHICKEN_WORDS('Puten', 'Pute')] },
+    { name: 'Rinderhack 5 %', ing: [['Rinderhack 5 %', 150, 'g']], kcal: 180, protein: 31, words: [['Hähnchenstreifen', 'Rinderhack'], ['Hähnchenbrust-Streifen', 'Rinderhack'], ...CHICKEN_WORDS('Hack', 'Hack')] },
+    { name: 'Kochschinken-Würfel', ing: [['Kochschinken', 150, 'g']], kcal: 165, protein: 28, words: [['Hähnchenstreifen', 'Schinkenwürfel'], ...CHICKEN_WORDS('Schinken', 'Schinken')] }
+  ] },
+  'Hähnchenbrustfilet': { ref: { n: 150, unit: 'g', kcal: 165, protein: 35 }, opts: [
+    { name: 'Putenbrustfilet', ing: [['Putenbrustfilet', 150, 'g']], kcal: 160, protein: 35, words: CHICKEN_WORDS('Puten', 'Pute') },
+    { name: 'Rinderhack 5 %', ing: [['Rinderhack 5 %', 150, 'g']], kcal: 180, protein: 31, words: [['in Würfel schneiden und ', ''], ['würfeln, ', ''], ['würfeln und ', ''], ...CHICKEN_WORDS('Hack', 'Hack')] }
+  ] },
+  'Hähnchen-Gyros (Kühlregal)': { ref: { n: 150, unit: 'g', kcal: 210, protein: 30 }, opts: [
+    { name: 'Puten-Gyros', ing: [['Puten-Gyros (Kühlregal)', 150, 'g']], kcal: 200, protein: 30, words: CHICKEN_WORDS('Puten', 'Pute') },
+    { name: 'Schweine-Gyros', ing: [['Schweine-Gyros (Kühlregal)', 150, 'g']], kcal: 240, protein: 29, words: CHICKEN_WORDS('Schweine', 'Schwein') }
+  ] },
+  whey: { ref: { n: 30, unit: 'g', kcal: 120, protein: 24 }, opts: [
+    { name: 'Proteinpulver Vanille', ing: [['Proteinpulver Vanille', 30, 'g']], kcal: 120, protein: 24, words: [['Schoko-Whey', 'Vanille-Whey'], ['Schoko-Shake', 'Vanille-Shake'], ['Kakao-Shake', 'Vanille-Shake']] },
+    { name: 'Skyr natur', ing: [['Skyr natur', 200, 'g']], kcal: 125, protein: 22, words: [['\\d+ g (Schoko-)?Whey', '200 g Skyr'], ['Schoko-Shake', 'Skyr-Shake'], ['Whey', 'Skyr']] }
+  ] },
+  milch: { ref: { n: 300, unit: 'ml', kcal: 140, protein: 10 }, opts: [
+    { name: 'Sojadrink', ing: [['Sojadrink', 300, 'ml']], kcal: 120, protein: 10, words: [['Milch 1,5 %', 'Sojadrink'], ['Milch', 'Sojadrink']] },
+    { name: 'Laktosefreie Milch', ing: [['Laktosefreie Milch 1,5 %', 300, 'ml']], kcal: 140, protein: 10, words: [['Milch 1,5 %', 'laktosefreie Milch']] },
+    { name: 'Haferdrink', ing: [['Haferdrink', 300, 'ml']], kcal: 130, protein: 2, words: [['Milch 1,5 %', 'Haferdrink'], ['Milch', 'Haferdrink']] }
+  ] },
+  aufback: { ref: { n: 1, unit: 'Stück', kcal: 140, protein: 5 }, opts: [
+    { name: 'Toastbrot', ing: [['Toastbrot', 2, 'Scheiben']], kcal: 130, protein: 4, words: [['(\\d+) Aufbackbrötchen', (m, n) => `${n * 2} Scheiben Toast`], ['Aufbackbrötchen', 'Toast'], ['Brötchen', 'Toast']] },
+    { name: 'Tortilla-Wrap', ing: [['wraps', 1, 'Stück']], kcal: 160, protein: 5, words: [['(\\d+) Aufbackbrötchen', (m, n) => `${n} ${n > 1 ? 'Wraps' : 'Wrap'}`], ['Aufbackbrötchen', 'Wrap'], ['Brötchen', 'Wrap']] }
+  ] },
+  burgerbr: { ref: { n: 1, unit: 'Stück', kcal: 160, protein: 6 }, opts: [
+    { name: 'Aufbackbrötchen', ing: [['aufback', 1, 'Stück']], kcal: 140, protein: 5, words: [['Burger-Brötchen', 'Aufbackbrötchen']] },
+    { name: 'Toastbrot', ing: [['Toastbrot', 2, 'Scheiben']], kcal: 130, protein: 4, words: [['Burger-Brötchen', '2 Scheiben Toast']] }
+  ] },
+  wraps: { ref: { n: 1, unit: 'Stück', kcal: 160, protein: 5 }, opts: [
+    { name: 'Pita-Brot', ing: [['Pita-Brot', 1, 'Stück']], kcal: 165, protein: 6, words: [['Wraps', 'Pitas'], ['Wrap', 'Pita']] },
+    { name: 'Aufbackbrötchen', ing: [['aufback', 1, 'Stück']], kcal: 140, protein: 5, words: [['Wraps', 'Brötchen'], ['Wrap', 'Brötchen']] }
+  ] },
+  pommes: { ref: { n: 100, unit: 'g', kcal: 150, protein: 2 }, opts: [
+    { name: 'Kartoffelspalten', ing: [['Kartoffelspalten (TK)', 120, 'g']], kcal: 145, protein: 2, words: [['TK-Pommes', 'Kartoffelspalten'], ['Pommes', 'Kartoffelspalten']] },
+    { name: 'Express-Reis', ing: [['Express-Reis', 100, 'g']], kcal: 160, protein: 3, words: [['\\d+ g TK-Pommes 12 Min. Airfryer, letzte 3 Min. ', 'Express-Reis 2 Min. Mikrowelle, '], ['TK-Pommes', 'Express-Reis'], ['Pommes', 'Reis']] }
+  ] },
+  pizza: { ref: { n: 0.5, unit: 'Pizza', kcal: 400, protein: 15 }, opts: [
+    { name: 'Flammkuchen', ing: [['TK-Flammkuchen', 0.5, 'Stück']], kcal: 370, protein: 12, words: [['Halbe TK-Pizza', 'Halber TK-Flammkuchen'], ['Halbe Pizza', 'Halber Flammkuchen'], ['TK-Pizza', 'TK-Flammkuchen'], ['Pizza', 'Flammkuchen']] },
+    { name: 'Ofen-Wraps', ing: [['wraps', 2, 'Stück'], ['Tomatensauce', 1, 'Portion']], kcal: 370, protein: 11, words: [['Halbe TK-Pizza', '2 Wraps mit Tomatensauce'], ['Halbe Pizza', 'Ofen-Wraps'], ['Pizza', 'Wrap']] }
+  ] },
+  burgersauce: { ref: { n: 1, unit: 'Portion', kcal: 60, protein: 0 }, opts: [
+    { name: 'Ketchup', ing: [['Ketchup', 1, 'Portion']], kcal: 25, protein: 0, words: [['Burgersauce', 'Ketchup']] },
+    { name: 'Sweet-Chili-Sauce', ing: [['Sweet-Chili-Sauce', 1, 'Portion']], kcal: 40, protein: 0, words: [['Burgersauce', 'Sweet-Chili-Sauce']] }
+  ] },
+  knoblauch: { ref: { n: 1, unit: 'Portion', kcal: 70, protein: 0 }, opts: [
+    { name: 'Kräuterquark', ing: [['Kräuterquark', 40, 'g']], kcal: 50, protein: 4, words: [['Knoblauchsauce', 'Kräuterquark']] },
+    { name: 'Salsa-Sauce', ing: [['Salsa-Sauce', 1, 'Portion']], kcal: 20, protein: 0, words: [['Knoblauchsauce', 'Salsa']] }
+  ] },
+  sauce: { ref: { n: 1, unit: 'Portion', kcal: 40, protein: 0 }, opts: [
+    { name: 'Ketchup', ing: [['Ketchup', 1, 'Portion']], kcal: 25, protein: 0, words: [['Sauce', 'Ketchup']] },
+    { name: 'Senf', ing: [['Senf', 1, 'Portion']], kcal: 10, protein: 1, words: [['Sauce', 'Senf']] }
+  ] },
+  pudding: { ref: { n: 1, unit: 'Becher (200 g)', kcal: 150, protein: 20 }, opts: [
+    { name: 'Skyr natur mit Honig', ing: [['Skyr natur', 200, 'g'], ['Honig', 1, 'TL']], kcal: 145, protein: 22, words: [['200 g Proteinpudding', '200 g Skyr mit 1 TL Honig'], ['1 Proteinpudding', '200 g Skyr'], ['Proteinpudding', 'Skyr mit Honig'], ['Pudding', 'Skyr']] },
+    { name: 'Proteinriegel', ing: [['Proteinriegel', 1, 'Stück']], kcal: 175, protein: 20, words: [['200 g Proteinpudding', '1 Proteinriegel'], ['Proteinpudding', 'Proteinriegel'], ['Pudding', 'Riegel']] },
+    { name: 'Magerquark mit Beeren', ing: [['Magerquark', 150, 'g'], ['TK-Beeren', 1, 'Handvoll']], kcal: 130, protein: 19, words: [['200 g Proteinpudding', '150 g Magerquark mit Beeren'], ['Proteinpudding', 'Quark mit Beeren'], ['Pudding', 'Quark']] }
+  ] },
+  skyr: { ref: { n: 200, unit: 'g', kcal: 160, protein: 20 }, opts: [
+    { name: 'Magerquark mit Süßstoff', ing: [['Magerquark', 200, 'g'], ['Süßstoff', 1, 'Spritzer']], kcal: 140, protein: 24, words: [['Skyr Vanille', 'Magerquark mit Süßstoff'], ['Skyr', 'Quark']] },
+    { name: 'Proteinpudding', ing: [['pudding', 1, 'Becher (200 g)']], kcal: 150, protein: 20, words: [['200 g Skyr Vanille', '1 Proteinpudding'], ['Skyr', 'Pudding']] }
+  ] },
+  'Skyr natur': { ref: { n: 200, unit: 'g', kcal: 125, protein: 22 }, opts: [
+    { name: 'Magerquark', ing: [['Magerquark', 200, 'g']], kcal: 135, protein: 24, words: [['Skyr natur', 'Magerquark'], ['Skyr', 'Quark']] }
+  ] },
+  muesli: { ref: { n: 20, unit: 'g', kcal: 85, protein: 2 }, opts: [
+    { name: 'Cornflakes', ing: [['Cornflakes', 20, 'g']], kcal: 75, protein: 2, words: [['Schokomüsli', 'Cornflakes'], ['Müsli', 'Cornflakes']] },
+    { name: 'Haferflocken', ing: [['Haferflocken', 20, 'g']], kcal: 75, protein: 3, words: [['Schokomüsli', 'Haferflocken'], ['Müsli', 'Haferflocken']] }
+  ] },
+  nougat: { ref: { n: 1, unit: 'Portion', kcal: 60, protein: 1 }, opts: [
+    { name: 'Honig', ing: [['Honig', 1, 'EL']], kcal: 60, protein: 0, words: [['Nuss-Nougat-Creme', 'Honig'], ['Nuss-Nougat', 'Honig']] },
+    { name: 'Marmelade', ing: [['Marmelade', 1, 'EL']], kcal: 40, protein: 0, words: [['Nuss-Nougat-Creme', 'Marmelade'], ['Nuss-Nougat', 'Marmeladen']] },
+    { name: 'Erdnussbutter', ing: [['Erdnussbutter', 10, 'g']], kcal: 60, protein: 3, words: [['Nuss-Nougat-Creme', 'Erdnussbutter'], ['Nuss-Nougat', 'Erdnussbutter']] }
+  ] },
+  eistee: { ref: { n: 1, unit: 'Portion', kcal: 130, protein: 0 }, opts: [
+    { name: 'Apfelschorle still', ing: [['Apfelsaft', 0.4, 'L']], kcal: 150, protein: 0, words: [['Verdünnter Eistee', 'Apfelschorle still'], ['Eistee verdünnt', 'Apfelschorle still'], ['Eistee', 'Apfelschorle']] },
+    { name: 'Sirup-Wasser', ing: [['Sirup', 1, 'Flasche']], kcal: 140, protein: 0, words: [['Verdünnter Eistee', 'Sirup-Wasser'], ['Eistee verdünnt', 'Sirup-Wasser'], ['Eistee', 'Sirup-Wasser']] }
+  ] },
+  elektrolyt: { ref: { n: 1, unit: 'Portion', kcal: 0, protein: 0 }, opts: [
+    { name: 'Wasser mit Prise Salz und Zitrone', ing: [['Zitronensaft', 1, 'Portion']], kcal: 5, protein: 0, words: [['Elektrolyt-Wasser', 'Wasser mit Prise Salz + Zitrone'], ['Elektrolyten', 'Prise Salz und Zitrone']] }
+  ] },
+  'Reis': { ref: { n: 100, unit: 'g', kcal: 350, protein: 7 }, opts: [
+    { name: 'Nudeln', ing: [['Nudeln', 100, 'g']], kcal: 355, protein: 12, words: [['Reis', 'Nudeln']] },
+    { name: 'Kartoffeln', ing: [['Kartoffeln', 450, 'g']], kcal: 345, protein: 9, words: [['Reis', 'Kartoffeln']] }
+  ] },
+  'Express-Reis': { ref: { n: 125, unit: 'g', kcal: 200, protein: 4 }, opts: [
+    { name: 'Nudeln', ing: [['Nudeln', 55, 'g']], kcal: 195, protein: 7, words: [['Express-Reis', 'Nudeln'], ['Reis', 'Nudeln']] }
+  ] },
+  'Nudeln': { ref: { n: 90, unit: 'g', kcal: 320, protein: 11 }, opts: [
+    { name: 'Reis', ing: [['Reis', 90, 'g']], kcal: 315, protein: 6, words: [['Nudeln', 'Reis']] },
+    { name: 'Kartoffeln', ing: [['Kartoffeln', 400, 'g']], kcal: 305, protein: 8, words: [['Nudeln', 'Kartoffeln']] }
+  ] },
+  'Kartoffeln': { ref: { n: 300, unit: 'g', kcal: 230, protein: 6 }, opts: [
+    { name: 'Reis', ing: [['Reis', 65, 'g']], kcal: 230, protein: 5, words: [['Ofenkartoffeln', 'Reis'], ['Kartoffel', 'Reis']] }
+  ] },
+  'Rinderhack 5 %': { ref: { n: 125, unit: 'g', kcal: 150, protein: 26 }, opts: [
+    { name: 'Putenhack', ing: [['Putenhack', 125, 'g']], kcal: 140, protein: 27, words: [['Rinderhack', 'Putenhack']] }
+  ] },
+  'Parmesan (gerieben)': { ref: { n: 10, unit: 'g', kcal: 40, protein: 4 }, opts: [
+    { name: 'ohne Parmesan, dafür mehr Hack', ing: [['Rinderhack 5 %', 20, 'g']], kcal: 25, protein: 4, words: [[', je 10 g Parmesan drüber', ''], [', Parmesan', '']] }
+  ] },
+  'Kidneybohnen': { ref: { n: 60, unit: 'g', kcal: 60, protein: 4 }, opts: [
+    { name: 'Mais', ing: [['Mais (Dose)', 60, 'g']], kcal: 50, protein: 2, words: [['Kidneybohnen', 'Mais'], ['Bohnen', 'Mais']] }
+  ] },
+  'Kräuterquark': { ref: { n: 100, unit: 'g', kcal: 120, protein: 10 }, opts: [
+    { name: 'Tzatziki', ing: [['Tzatziki', 4, 'EL']], kcal: 95, protein: 3, words: [['Kräuterquark', 'Tzatziki']] }
+  ] },
+  'Tzatziki': { ref: { n: 3, unit: 'EL', kcal: 70, protein: 2 }, opts: [
+    { name: 'Kräuterquark', ing: [['Kräuterquark', 50, 'g']], kcal: 60, protein: 5, words: [['Tzatziki', 'Kräuterquark']] }
+  ] },
+  'Magerquark': { ref: { n: 150, unit: 'g', kcal: 100, protein: 18 }, opts: [
+    { name: 'Skyr natur', ing: [['Skyr natur', 150, 'g']], kcal: 95, protein: 17, words: [['Magerquark', 'Skyr natur'], ['Quark', 'Skyr']] }
+  ] },
+  'Hüttenkäse': { ref: { n: 150, unit: 'g', kcal: 150, protein: 18 }, opts: [
+    { name: 'Magerquark', ing: [['Magerquark', 150, 'g']], kcal: 100, protein: 18, words: [['Hüttenkäse', 'Magerquark']] }
+  ] },
+  'Kochschinken': { ref: { n: 50, unit: 'g', kcal: 55, protein: 9 }, opts: [
+    { name: 'Putenaufschnitt', ing: [['Putenaufschnitt', 50, 'g']], kcal: 52, protein: 10, words: [['Kochschinken', 'Putenaufschnitt'], ['Schinken', 'Puten']] }
+  ] },
+  'Putenaufschnitt': { ref: { n: 100, unit: 'g', kcal: 105, protein: 21 }, opts: [
+    { name: 'Kochschinken', ing: [['Kochschinken', 100, 'g']], kcal: 110, protein: 19, words: [['Putenaufschnitt', 'Kochschinken'], ['Puten', 'Schinken']] }
+  ] },
+  'Honig': { ref: { n: 1, unit: 'TL', kcal: 20, protein: 0 }, opts: [
+    { name: 'Süßstoff', ing: [['Süßstoff', 1, 'Spritzer']], kcal: 0, protein: 0, words: [['Honig', 'Süßstoff']] },
+    { name: 'Marmelade', ing: [['Marmelade', 1, 'TL']], kcal: 15, protein: 0, words: [['Honig', 'Marmelade']] }
+  ] },
+  'Toastbrot': { ref: { n: 1, unit: 'Scheiben', kcal: 65, protein: 2 }, opts: [
+    { name: 'Aufbackbrötchen', ing: [['aufback', 0.5, 'Stück']], kcal: 70, protein: 3, words: [['Toasts?', 'Brötchen'], ['Toast', 'Brötchen']] }
+  ] },
+  'TK-Beeren': { ref: { n: 1, unit: 'Handvoll', kcal: 40, protein: 1 }, opts: [
+    { name: 'Apfel', ing: [['Apfel', 0.5, 'Stück']], kcal: 40, protein: 0, words: [['(?:eine )?Handvoll (TK-)?Beeren', 'ein halber Apfel'], ['Beeren', 'Apfel']] }
+  ] }
+};
+
+Object.assign(ING, {
+  'Apfel': { area: 'Obst', pack: { size: 1, unit: 'Stück', name: 'Stück' } },
+  'Kiwi': { area: 'Obst', pack: { size: 1, unit: 'Stück', name: 'Stück' } },
+  'Reiswaffeln': { area: 'Trockenes', pack: { size: 16, unit: 'Stück', name: 'Packung' } },
+  'Frischkäse light': { area: 'Kühlregal', pack: { size: 200, unit: 'g', name: 'Packung' } },
+  'Mozzarella light': { area: 'Kühlregal', pack: { size: 125, unit: 'g', name: 'Packung' } },
+  'Putenstreifen gegart': { area: 'Kühlregal', pack: { size: 150, unit: 'g', name: 'Packung' } },
+  'Putenbrustfilet': { area: 'Kühlregal', pack: { size: 400, unit: 'g', name: 'Packung' } },
+  'Puten-Gyros (Kühlregal)': { area: 'Kühlregal', pack: { size: 400, unit: 'g', name: 'Packung' } },
+  'Schweine-Gyros (Kühlregal)': { area: 'Kühlregal', pack: { size: 400, unit: 'g', name: 'Packung' } },
+  'Putenhack': { area: 'Kühlregal', pack: { size: 400, unit: 'g', name: 'Packung' } },
+  'Proteinpulver Vanille': { area: 'Drogerie', pack: { size: 750, unit: 'g', name: 'Dose' } },
+  'Sojadrink': { area: 'Getränke', pack: { size: 1000, unit: 'ml', name: 'Packung', label: '1 L' } },
+  'Laktosefreie Milch 1,5 %': { area: 'Kühlregal', pack: { size: 1000, unit: 'ml', name: 'Packung', label: '1 L' } },
+  'Haferdrink': { area: 'Getränke', pack: { size: 1000, unit: 'ml', name: 'Packung', label: '1 L' } },
+  'Pita-Brot': { area: 'Brot', pack: { size: 4, unit: 'Stück', name: 'Packung' } },
+  'Senf': { area: 'Trockenes', pack: { size: 20, unit: 'Portion', name: 'Tube' } },
+  'Süßstoff': { area: 'Trockenes' },
+  'Zitronensaft': { area: 'Trockenes', pack: { size: 20, unit: 'Portion', name: 'Flasche' } },
+  'Mais (Dose)': { area: 'Trockenes', pack: { size: 285, unit: 'g', name: 'Dose' } }
+});

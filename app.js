@@ -1,7 +1,7 @@
 /* Ernährungsplan-Begleiter – App-Logik (Design 2.0) */
 'use strict';
 
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 
 /* ================= Speicher ================= */
 const STORE_KEY = 'ep-state-v1';
@@ -16,7 +16,9 @@ const defaultState = () => ({
   favorites: [],
   weekSwaps: {},     // dayIdx -> { mealId: dish }
   bank: { archived: [], cheats: [] },
-  prep: null         // { active, plan:[{di,date,dish,box,storage}], dishes:[...], done:{}, cookDate }
+  prep: null,        // { active, plan:[{di,date,dish,box,storage}], dishes:[...], done:{}, cookDate }
+  subs: {},          // Zutat -> { term, opt (Index) | 'ai', ai, keep }   ("Mag ich nicht"-Ersatz)
+  dishSubs: {}       // mealId -> { term, alt, dish, keep }               (ganzes Gericht ersetzt)
 });
 let state = load();
 
@@ -29,6 +31,8 @@ function load() {
       Object.values(st.days).forEach(r => Object.keys(r.swap || {}).forEach(k => { const w = r.swap[k]; if (w && !w.title) w.title = w.label || 'Ersatz'; }));
       if (!Array.isArray(st.shopDays) || !st.shopDays.length) st.shopDays = d.shopDays;
       if (!st.shopHave || typeof st.shopHave !== 'object') st.shopHave = {};
+      if (!st.subs || typeof st.subs !== 'object') st.subs = {};
+      if (!st.dishSubs || typeof st.dishSubs !== 'object') st.dishSubs = {};
       return st;
     }
   } catch (e) { /* ignorieren */ }
@@ -107,14 +111,27 @@ function prepEntryFor(di) { return prepActive() ? state.prep.plan.find(p => p.di
 
 /* Welches Gericht gilt? heute-Tausch > Vorkochen (Hauptgericht) > dauerhafter Tausch > Plan */
 function effectiveDish(mealId, dayIdx, rec) {
-  if (rec && rec.swap && rec.swap[mealId]) return { ...rec.swap[mealId], scope: 'today' };
+  const clean = (x) => { const a = adaptDish(x); return dislikeHit(a) ? null : a; };
+  let a;
+  if (rec && rec.swap && rec.swap[mealId] && (a = clean(rec.swap[mealId]))) return { ...a, scope: 'today' };
   if (MEALS[mealId].main) {
     const p = prepEntryFor(dayIdx);
-    if (p) return { ...state.prep.dishes[p.dish], scope: 'prep', box: p.box };
+    if (p && (a = clean(state.prep.dishes[p.dish]))) return { ...a, scope: 'prep', box: p.box };
   }
   const w = state.weekSwaps[dayIdx];
-  if (w && w[mealId]) return { ...w[mealId], scope: 'week' };
-  return null;
+  if (w && w[mealId] && (a = clean(w[mealId]))) return { ...a, scope: 'week' };
+  return planEffective(mealId);
+}
+/* Plan-Gericht nach "Mag ich nicht": null = unverändert */
+function planEffective(mealId) {
+  const raw = planDish(mealId);
+  const a = adaptDish(raw);
+  const hit = dislikeHit(a);
+  const ds = state.dishSubs[mealId];
+  if (!hit && ds && ds.keep && ds.dish) return { ...adaptDish(ds.dish), scope: 'dsub', term: ds.term };
+  if (!hit) return a === raw ? null : { ...a, scope: 'sub' };
+  if (ds && ds.dish) { const b = adaptDish(ds.dish); if (!dislikeHit(b)) return { ...b, scope: 'dsub', term: ds.term }; }
+  return { ...a, scope: 'hit', hit };
 }
 function mealValues(id, rec, date, dayIdx) {
   const e = rec.eaten[id];
@@ -144,7 +161,7 @@ function dayTotals(date = todayISO()) {
 function applyDish(mealId, dish, scope) {
   const rec = dayRecord();
   const di = currentDayIdx();
-  const d = cleanDish(dish);
+  const d = cleanDish(dish._raw || dish);
   if (scope === 'week') {
     if (!state.weekSwaps[di]) state.weekSwaps[di] = {};
     state.weekSwaps[di][mealId] = d;
@@ -163,11 +180,11 @@ function restoreOriginal(mealId) {
 }
 
 const favKey = (t) => String(t || '').trim().toLowerCase();
-function isFav(title) { return state.favorites.some(f => favKey(f.title) === favKey(title)); }
+function favIndex(title) { const k = favKey(title); return state.favorites.findIndex(f => favKey(f.title) === k || favKey(adaptDish(f).title) === k); }
+function isFav(title) { return favIndex(title) >= 0; }
 function toggleFav(dish, slot) {
   if (!dish) return;
-  const k = favKey(dish.title);
-  const i = state.favorites.findIndex(f => favKey(f.title) === k);
+  const i = favIndex(dish.title);
   if (i >= 0) { state.favorites.splice(i, 1); toast('Aus „Meine Gerichte“ entfernt'); }
   else { state.favorites.unshift({ ...cleanDish(dish), src: 'fav', slot: slot || dish.slot || '' }); toast('In „Meine Gerichte“ gespeichert'); }
   save(); haptic();
@@ -175,14 +192,164 @@ function toggleFav(dish, slot) {
 
 /* "Mag ich nicht" */
 function stem(t) { t = String(t).trim().toLowerCase(); return t.length > 4 ? t.replace(/(en|n|e|s)$/, '') : t; }
+const escRx = (x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const termCache = {};
+/* Ein Begriff trifft auch Mehrzahl, Wortteile (Paprika → Paprikasauce) und Unterarten (Käse → Mozzarella) */
+function termTests(term) {
+  const key = String(term).trim().toLowerCase();
+  if (termCache[key]) return termCache[key];
+  const s = stem(key);
+  const words = [...new Set([s, ...(DISLIKE_SYN[key] || DISLIKE_SYN[s] || [])])].filter(Boolean);
+  return (termCache[key] = words.map(w => w.length <= 3
+    ? new RegExp(`(^|[^a-zäöüß])${escRx(w)}(er|ern|s|n)?([^a-zäöüß]|$)`)
+    : new RegExp(escRx(w))));
+}
+function textHit(text) {
+  const t = String(text || '').toLowerCase();
+  return state.dislikes.find(term => term.trim() && termTests(term).some(rx => rx.test(t))) || null;
+}
 function dishText(d) {
   const ing = (d.ing || []).map(i => Array.isArray(i) ? ingName(i[0]) : '').join(' ');
-  return `${d.title} ${d.desc || ''} ${ing} ${d.steps || ''}`.toLowerCase();
+  return `${d.title} ${d.desc || ''} ${ing} ${d.steps || ''}`;
 }
-function dislikeHit(d) {
-  const txt = dishText(d);
-  return state.dislikes.find(t => t.trim() && txt.includes(stem(t))) || null;
+function dislikeHit(d) { return d ? textHit(dishText(d)) : null; }
+
+/* ================= "Mag ich nicht": automatischer Ersatz ================= */
+const subKeyCache = {};
+function subTableKey(key) {
+  if (SUBS[key]) return key;
+  if (key in subKeyCache) return subKeyCache[key];
+  const w = (x) => stem(String(x).toLowerCase().split(/[\s(,]/)[0]);
+  const nm = w(ingName(key));
+  return (subKeyCache[key] = Object.keys(SUBS).find(k => w(ingName(k)) === nm) || null);
 }
+function subRef(k) { return SUBS[k] ? SUBS[k].ref : null; }
+function subOption(k, s = state.subs[k]) {
+  if (!s) return null;
+  if (s.opt === 'ai') return s.ai || null;
+  return SUBS[k] && SUBS[k].opts[s.opt] || null;
+}
+function optionText(o) {
+  return [o.name, ...(o.ing || []).map(i => ingName(i[0])), ...(o.words || []).map(w => typeof w[1] === 'string' ? w[1] : '')].join(' ');
+}
+const optionClean = (o) => !textHit(optionText(o));
+function roundAmt(x, unit) {
+  if (/^(g|ml)$/.test(unit)) return Math.max(5, Math.round(x / 5) * 5);
+  if (unit === 'L') return Math.round(x * 10) / 10;
+  return Math.max(0.5, Math.round(x * 2) / 2);
+}
+function applyWords(t, words) {
+  if (!t) return t;
+  words.forEach(([pat, r, fl]) => {
+    t = t.replace(new RegExp(pat, fl || 'g'), typeof r === 'function' ? (...a) => r(a[0], Number(a[1])) : r);
+  });
+  return t;
+}
+/* Gericht mit allen aktiven Ersetzungen (Zutaten, Mengen, Text, kcal, Protein) */
+function adaptDish(d) {
+  if (!d || !Array.isArray(d.ing) || !Object.keys(state.subs).length) return d;
+  let kcal = d.kcal, protein = d.protein, changed = false;
+  const ing = [], words = [], generic = [], subbed = [];
+  d.ing.forEach(it => {
+    const [k, n, u] = it;
+    const tk = subTableKey(k);
+    const s = tk && state.subs[tk];
+    const o = s && subOption(tk, s);
+    const ref = tk && subRef(tk);
+    if (!o || !ref) { ing.push(it); return; }
+    changed = true; subbed.push(tk);
+    if (n == null) {
+      o.ing.forEach(([k2, n2, u2]) => ing.push([k2, null, fmtQty(n2, u2)]));
+    } else {
+      const f = n / ref.n;
+      o.ing.forEach(([k2, n2, u2]) => ing.push([k2, roundAmt(n2 * f, u2), u2]));
+      kcal += (o.kcal - ref.kcal) * f; protein += (o.protein - ref.protein) * f;
+    }
+    (o.words || []).forEach(w => words.push(w));
+    if (s.term && s.opt === 'ai') generic.push([`[a-zäöüß]*${escRx(stem(s.term))}[a-zäöüß]*`, o.word || o.name, 'gi']);
+  });
+  if (!changed) return d;
+  words.push(...generic);
+  const merged = [];
+  ing.forEach(([k, n, u]) => {
+    const m = n != null && merged.find(x => x[0] === k && x[2] === u && x[1] != null);
+    if (m) m[1] = Math.round((m[1] + n) * 10) / 10; else merged.push([k, n, u]);
+  });
+  return { ...d, title: applyWords(d.title, words), desc: applyWords(d.desc, words), steps: applyWords(d.steps, words),
+    ing: merged, kcal: Math.round(kcal), protein: Math.round(protein), subbed, subWords: words, _raw: d._raw || d };
+}
+const planUses = (k) => Object.keys(MEALS).filter(id => MEALS[id].ing.some(i => subTableKey(i[0]) === k));
+function validOpts(k) { return SUBS[k] ? SUBS[k].opts.map((o, i) => i).filter(i => optionClean(SUBS[k].opts[i])) : []; }
+function optFitsPlan(k, i) {
+  const prev = state.subs[k];
+  state.subs[k] = { ...(prev || {}), opt: i };
+  const ok = planUses(k).every(id => fitsMeal(adaptDish(planDish(id)), MEALS[id]));
+  if (prev) state.subs[k] = prev; else delete state.subs[k];
+  return ok;
+}
+function altsFor(mealId) {
+  return fixedAlternatives(mealId).filter(d => !d.fromPlan || true).map(d => adaptDish(cleanDish(d)))
+    .filter(d => !dislikeHit(d) && fitsMeal(d, MEALS[mealId]));
+}
+/* Alles neu prüfen. Gibt neu ersetzte Zutaten/Gerichte zurück. */
+function recomputeSubs() {
+  const fresh = [];
+  Object.keys(SUBS).forEach(k => {
+    const term = textHit(`${ingName(k)} ${k}`);
+    const cur = state.subs[k];
+    if (!term) { if (cur && !cur.keep) delete state.subs[k]; return; }
+    if (cur && subOption(k, cur) && optionClean(subOption(k, cur))) { cur.term = term; delete cur.keep; return; }
+    const valid = validOpts(k);
+    const pick = valid.find(i => optFitsPlan(k, i)) ?? valid[0];
+    if (pick != null) { state.subs[k] = { term, opt: pick }; fresh.push({ type: 'ing', key: k, term }); }
+    else { delete state.subs[k]; }
+  });
+  Object.keys(MEALS).forEach(id => {
+    const a = adaptDish(planDish(id));
+    const hit = dislikeHit(a);
+    const cur = state.dishSubs[id];
+    if (!hit) { if (cur && !cur.keep) delete state.dishSubs[id]; return; }
+    if (cur && cur.dish && !dislikeHit(adaptDish(cur.dish))) { cur.term = hit; delete cur.keep; return; }
+    const alts = altsFor(id);
+    state.dishSubs[id] = alts.length ? { term: hit, alt: 0, dish: alts[0]._raw || alts[0] } : { term: hit, alt: -1, dish: null, needAI: true };
+    fresh.push({ type: 'dish', mealId: id, term: hit });
+  });
+  save();
+  return fresh;
+}
+/* Wo kommt eine Zutat / ein Gericht vor? */
+function mealPlaces(id) {
+  if (!MEALS[id].main) return `${SLOT_OF[id]} (täglich)`;
+  const days = MAIN_BY_DAY.map((m, i) => m === id ? DAYS_SHORT[i] : null).filter(Boolean);
+  return `${SLOT_OF[id]} (${days.join(', ')})`;
+}
+function placesOfKey(k) {
+  const out = [];
+  const plan = planUses(k).filter(id => !(state.dishSubs[id] && state.dishSubs[id].dish));
+  const mains = plan.filter(id => MEALS[id].main);
+  plan.filter(id => !MEALS[id].main).forEach(id => out.push(mealPlaces(id)));
+  if (mains.length) {
+    const days = MAIN_BY_DAY.map((m, i) => mains.includes(m) ? DAYS_SHORT[i] : null).filter(Boolean);
+    out.push(`Abendessen (${days.length === 7 ? 'täglich' : days.join(', ')})`);
+  }
+  const has = (d) => d && (d.ing || []).some(i => subTableKey(i[0]) === k);
+  const nFav = state.favorites.filter(has).length;
+  if (nFav) out.push(`${nFav} gespeicherte${nFav === 1 ? 's Gericht' : ' Gerichte'}`);
+  const nSwap = Object.values(state.weekSwaps).reduce((a, o) => a + Object.values(o || {}).filter(has).length, 0) + Object.values(dayRecord().swap).filter(has).length;
+  if (nSwap) out.push(`${nSwap} getauschte${nSwap === 1 ? 's Gericht' : ' Gerichte'}`);
+  if (prepActive() && state.prep.dishes.some(has)) out.push('Vorkochen');
+  if (PREP_DISHES.some(has) && !(prepActive() && state.prep.dishes.some(has))) out.push('Vorkoch-Gerichte');
+  const nAlt = Object.values(ALTS).reduce((a, l) => a + l.filter(has).length, 0);
+  if (nAlt) out.push(`${nAlt} Tausch-Vorschl${nAlt === 1 ? 'ag' : 'äge'}`);
+  return out;
+}
+function subRows(filterTerm, all) {
+  const rows = [];
+  Object.entries(state.subs).forEach(([k, s]) => { if ((!filterTerm || s.term === filterTerm) && (all || placesOfKey(k).length)) rows.push({ type: 'ing', key: k }); });
+  Object.entries(state.dishSubs).forEach(([id, s]) => { if (!filterTerm || s.term === filterTerm) rows.push({ type: 'dish', mealId: id }); });
+  return rows;
+}
+
 
 /* ================= Zutaten ================= */
 function ingName(key) { const s = SHOP.find(x => x.id === key); return s ? s.name : String(key).replace(/^Gericht: /, ''); }
@@ -259,6 +426,7 @@ function prepSchedule(days, today = todayISO()) {
 function buildPrepPlan(days, dishes) {
   return prepSchedule(days).map((s, i) => ({ di: s.di, date: s.date, dish: i % dishes.length, box: i + 1, storage: s.off <= 2 ? 'fridge' : 'freezer' }));
 }
+function prepShown(i) { return adaptDish(state.prep.dishes[i]); }
 function startPrep(days, dishes) {
   const ds = dishes.map(prepDish);
   state.prep = { active: true, dishes: ds, plan: buildPrepPlan(days, ds), done: {}, cookDate: todayISO() };
@@ -271,14 +439,24 @@ function buildSession() {
   const counts = p.dishes.map((_, i) => p.plan.filter(x => x.dish === i).length);
   const bases = {};
   const actives = [], finishes = [];
-  p.dishes.forEach((d, i) => {
+  const BASE_ING = { reis: 'Reis', nudeln: 'Nudeln', kartoffeln: 'Kartoffeln' };
+  p.dishes.forEach((raw, i) => {
     const n = counts[i]; if (!n) return;
+    const d = adaptDish(raw);
+    const w = d.subWords || [];
     const b = d.prepId ? PREP_DISHES.find(x => x.id === d.prepId) : null;
     const boxes = `${n} ${n === 1 ? 'Box' : 'Boxen'}`;
     if (b) {
-      Object.entries(b.base || {}).forEach(([k, g]) => { bases[k] = (bases[k] || 0) + g * n; });
-      b.active.forEach(a => actives.push({ dish: d.title, dur: a.dur, text: a.text(n) }));
-      finishes.push({ dish: d.title, text: b.finish(n) });
+      Object.entries(b.base || {}).forEach(([k, g]) => {
+        const ingK = BASE_ING[k], sub = state.subs[ingK], o = sub && subOption(ingK, sub);
+        if (o) {
+          const to = Object.keys(BASE_ING).find(x => BASE_ING[x] === o.ing[0][0]);
+          if (to) { bases[to] = (bases[to] || 0) + roundAmt(o.ing[0][1] * g / SUBS[ingK].ref.n, 'g') * n; return; }
+        }
+        bases[k] = (bases[k] || 0) + g * n;
+      });
+      b.active.forEach(a => actives.push({ dish: d.title, dur: a.dur, text: applyWords(a.text(n), w) }));
+      finishes.push({ dish: d.title, text: applyWords(b.finish(n), w) });
     } else {
       const ing = (d.ing || []).map(x => x[1] == null ? `${ingName(x[0])}${x[2] ? ' ' + x[2] + ' pro Box' : ''}` : `${ingName(x[0])} ${fmtQty(Math.round(x[1] * n * 10) / 10, x[2])}`).join(', ');
       actives.push({ dish: d.title, dur: d.dur || 15, text: `Für ${boxes}${ing ? ': ' + ing + '.' : '.'} ${d.steps || d.desc || ''}`.trim() });
@@ -436,7 +614,7 @@ function prepNotices() {
   const t = todayISO(), tm = addDays(t, 1);
   const out = [];
   const tomorrowBox = state.prep.plan.find(p => p.date === tm && p.storage === 'freezer');
-  if (tomorrowBox) out.push(note('', 'moon', `<b>Heute Abend:</b> Box ${tomorrowBox.box} (${esc(state.prep.dishes[tomorrowBox.dish].title)}) für morgen aus dem Gefrierfach in den Kühlschrank stellen.`));
+  if (tomorrowBox) out.push(note('', 'moon', `<b>Heute Abend:</b> Box ${tomorrowBox.box} (${esc(prepShown(tomorrowBox.dish).title)}) für morgen aus dem Gefrierfach in den Kühlschrank stellen.`));
   const todayBox = state.prep.plan.find(p => p.date === t);
   if (todayBox) out.push(note('', 'utensils', `<b>Heute 18:30: Box ${todayBox.box}.</b> Komplett heiß machen – überall dampfend, auch in der Mitte. Nur einmal aufwärmen.`));
   return out.join('');
@@ -458,7 +636,11 @@ function viewHeute() {
     const done = !!rec.eaten[id];
     const est = d && (d.src === 'ai' || d.src === 'check') ? 'ca. ' : '';
     const shown = d || planDish(id);
-    const swapTxt = d ? (d.scope === 'prep' ? `Vorgekocht · Box ${d.box}` : `statt ${m.title} · ${d.scope === 'week' ? 'jeden ' + DAYS[di] : 'nur heute'}`) : '';
+    const swapTxt = !d ? '' : d.scope === 'prep' ? `Vorgekocht · Box ${d.box}`
+      : d.scope === 'sub' ? `Angepasst – ohne ${subTermsOf(d).join(', ')}`
+      : d.scope === 'dsub' ? `statt ${m.title} – ohne ${d.term}`
+      : d.scope === 'hit' ? `Enthält ${d.hit} – kein Ersatz gefunden`
+      : `statt ${m.title} · ${d.scope === 'week' ? 'jeden ' + DAYS[di] : 'nur heute'}`;
     return { m, d, v, done, est, shown, swapTxt };
   };
 
@@ -475,7 +657,7 @@ function viewHeute() {
           <div class="tl-title">${esc(r.shown.title)}</div>
           <div class="tl-desc">${esc(r.m.timeNote && !r.d ? r.m.timeNote + ' · ' : '')}${esc(r.shown.desc)}</div>
           <div class="tl-meta"><b>${r.est}${fmt(r.v.kcal)}</b> kcal<span class="sep">·</span><b>${r.est}${fmt(r.v.protein)}</b> g Protein</div>
-          ${r.swapTxt ? `<div class="tl-swap">${ic(r.d.scope === 'prep' ? 'bowl' : 'swap', 'xs')}${esc(r.swapTxt)}</div>` : ''}
+          ${r.swapTxt ? `<div class="tl-swap ${r.d.scope === 'hit' ? 'warn' : ''}" ${['sub', 'dsub', 'hit'].includes(r.d.scope) ? 'data-nav="magnicht"' : ''}>${ic(r.d.scope === 'prep' ? 'bowl' : ['sub', 'dsub', 'hit'].includes(r.d.scope) ? 'ban' : 'swap', 'xs')}${esc(r.swapTxt)}</div>` : ''}
           <div class="tl-actions">
             <button class="icon-btn" data-swap="${id}">${ic('swap', 'sm')}Tauschen</button>
             ${starBtn(`data-favmeal="${id}"`, isFav(r.shown.title))}
@@ -585,10 +767,12 @@ function openSwap(mealId) {
   ctx.render = () => {
     const m = MEALS[mealId];
     const di = currentDayIdx();
-    const cur = effectiveDish(mealId, di, dayRecord());
-    const favs = state.favorites.filter(f => fitsMeal(f, m));
-    const favsOther = state.favorites.filter(f => !fitsMeal(f, m));
-    const fixed = fixedAlternatives(mealId).filter(d => !dislikeHit(d) && !isFav(d.title)).slice(0, 5);
+    const eff = effectiveDish(mealId, di, dayRecord());
+    const cur = eff && ['today', 'week', 'prep'].includes(eff.scope) ? eff : null;
+    const favA = state.favorites.map(adaptDish);
+    const favs = favA.filter(f => fitsMeal(f, m) && !dislikeHit(f));
+    const favsOther = favA.filter(f => !fitsMeal(f, m) || dislikeHit(f));
+    const fixed = fixedAlternatives(mealId).map(d => adaptDish(cleanDish(d))).filter(d => !dislikeHit(d) && !isFav(d.title)).slice(0, 5);
     const ai = aiCache[mealId] || {};
     const aiList = ai.list || [];
     ctx.opts = [...favs, ...fixed, ...aiList, ...favsOther];
@@ -1051,12 +1235,16 @@ function applyCheck(kind) {
 
 /* ================= MAL WAS NEUES / MEINE GERICHTE ================= */
 const ideas = { meal: null, list: [], busy: false, error: null };
-function dishCard(d, i, kind, target) {
+function dishCard(d0, i, kind, target) {
+  const d = adaptDish(d0);
+  const hit = dislikeHit(d);
   const est = d.src === 'ai' ? 'ca. ' : '';
   const fit = target ? fitsMeal(d, target) : null;
   return `<article class="dish">
     <div class="dish-head"><div>${d.slot ? `<div class="kicker">${esc(d.slot)}</div>` : ''}<h3>${esc(d.title)}</h3></div>${starBtn(`data-${kind}star="${i}"`, isFav(d.title))}</div>
     ${d.desc ? `<p class="desc">${esc(d.desc)}</p>` : ''}
+    ${d !== d0 && !hit ? `<div class="tl-swap" style="margin:0 0 12px">${ic('ban', 'xs')}Angepasst – ohne ${esc(subTermsOf(d).join(', '))}</div>` : ''}
+    ${hit ? `<div class="tl-swap warn" style="margin:0 0 12px">${ic('ban', 'xs')}Enthält ${esc(hit)}</div>` : ''}
     <div class="stats">
       <div class="stat"><div class="v">${est}${fmt(d.kcal)}</div><div class="k">kcal</div></div>
       <div class="stat"><div class="v">${est}${fmt(d.protein)}</div><div class="k">g Protein</div></div>
@@ -1106,14 +1294,136 @@ function viewMagNicht() {
     <div class="label">Mag ich nicht<span class="aside">${list.length}</span></div>
     ${list.length ? `<div class="tags">${list.map((d, i) => `<span class="tag">${esc(d)}<button data-dldel="${i}" aria-label="${esc(d)} löschen">${ic('x', 'xs')}</button></span>`).join('')}</div>` : '<p class="small faint" style="margin:0 4px">Noch nichts eingetragen.</p>'}
     ${sugg.length ? `<div class="label">Vorschläge</div><div class="tags">${sugg.map(s => `<button class="tag add" data-dlquick="${esc(s)}">${ic('plus', 'xs')}${esc(s)}</button>`).join('')}</div>` : ''}
+    ${subRows().length ? `<div class="label">Automatisch ersetzt<span class="aside">${subRows().length}</span></div>
+      <div class="group">${subRows().map(r => `<div class="row">${subRowInner(r)}</div>`).join('')}</div>
+      <div class="gap-16"></div><button class="btn" data-subsheet>${ic('swap', 'sm')}Ersatz ändern</button>` : ''}
   `;
 }
 function addDislike(v) {
   v = String(v || '').trim().replace(/\s+/g, ' ').slice(0, 40);
   if (!v) return;
   if (state.dislikes.some(d => stem(d) === stem(v))) { toast('Steht schon drauf'); return; }
-  state.dislikes.push(v); save(); toast(`„${v}“ eingetragen`);
+  state.dislikes.push(v); save();
   Object.keys(aiCache).forEach(k => delete aiCache[k]);
+  recomputeSubs();
+  const rows = subRows(v);
+  if (rows.length) openSubSheet(v);
+  else toast(`„${v}“ eingetragen – kommt in deinem Plan nicht vor`);
+}
+function removeDislike(i) {
+  const term = state.dislikes[i];
+  if (term == null) return;
+  const affected = subRows(term, true);
+  let restore = true;
+  if (affected.length) restore = confirm(`„${term}“ entfernt. Original wiederherstellen?\n\nOK = wieder ${term} wie im Plan\nAbbrechen = Ersatz behalten`);
+  state.dislikes.splice(i, 1);
+  if (!restore) {
+    Object.values(state.subs).forEach(x => { if (x.term === term) x.keep = true; });
+    Object.values(state.dishSubs).forEach(x => { if (x.term === term) x.keep = true; });
+  }
+  Object.keys(aiCache).forEach(k => delete aiCache[k]);
+  recomputeSubs();
+  toast(restore && affected.length ? 'Original wiederhergestellt' : `„${term}“ gelöscht`);
+}
+
+/* ---- Übersicht: was wurde ersetzt? ---- */
+function subTermsOf(d) { return [...new Set((d.subbed || []).map(k => state.subs[k] && state.subs[k].term).filter(Boolean))]; }
+function subRowInner(r, busy) {
+  if (r.type === 'ing') {
+    const s = state.subs[r.key]; const o = subOption(r.key, s);
+    if (!s || !o) return '';
+    const places = placesOfKey(r.key);
+    return `<span class="lead-ic">${ic('swap')}</span><span class="grow"><div class="title">${esc(ingName(r.key))} <span class="muted" style="font-weight:400">ersetzt durch</span> ${esc(o.name)}${s.opt === 'ai' ? '<span class="mini-tag">KI</span>' : ''}${s.keep ? '<span class="mini-tag">behalten</span>' : ''}</div>
+      <div class="sub">${places.length ? 'in: ' + esc(places.join(' · ')) : 'kommt gerade nirgends vor'}</div></span>`;
+  }
+  const s = state.dishSubs[r.mealId]; if (!s) return '';
+  const m = MEALS[r.mealId];
+  const to = s.dish ? adaptDish(s.dish).title : null;
+  return `<span class="lead-ic">${ic('utensils')}</span><span class="grow"><div class="title">${esc(m.title)} <span class="muted" style="font-weight:400">ersetzt durch</span> ${busy ? 'KI sucht …' : to ? esc(to) : 'kein Ersatz'}${s.alt === 'ai' ? '<span class="mini-tag">KI</span>' : ''}</div>
+    <div class="sub">${to || busy ? 'in: ' + esc(mealPlaces(r.mealId)) : 'Offline nichts Passendes – mit API-Key sucht die KI einen Ersatz.'}</div></span>`;
+}
+function openSubSheet(term) {
+  const ctx = { busy: {}, err: null };
+  const rowsNow = () => subRows(term);
+  const autoAI = () => rowsNow().forEach(r => { if (r.type === 'dish' && !state.dishSubs[r.mealId].dish && state.settings.apiKey && navigator.onLine) nextDishSub(r.mealId, ctx); });
+  ctx.render = () => {
+    const rows = rowsNow();
+    return `${sheetHead(term ? `Ohne ${esc(term)}` : 'Automatisch ersetzt', rows.length ? 'Ersetzt mit ähnlichen kcal und Protein (±15 %)' : 'Nichts zu ersetzen')}
+      <div class="group" style="margin-top:8px">${rows.map(r => {
+        const id = r.type === 'ing' ? 'i:' + r.key : 'd:' + r.mealId;
+        return `<div class="row" style="align-items:flex-start;flex-wrap:wrap">${subRowInner(r, ctx.busy[id])}
+          <div style="flex-basis:100%;padding-left:44px;margin-top:-4px">${ctx.busy[id] ? '<span class="thinking" style="margin:0"><span class="dots"><i></i><i></i><i></i></span>KI sucht</span>'
+            : `<button class="chip-btn" data-subnext="${esc(id)}">${ic('swap')}Anderen Ersatz zeigen</button>${(r.type === 'ing' ? state.subs[r.key] : state.dishSubs[r.mealId]).keep ? ` <button class="chip-btn" data-subundo="${esc(id)}">${ic('undo')}Original</button>` : ''}`}</div></div>`;
+      }).join('')}</div>
+      ${ctx.err ? errNote(ctx.err) : ''}
+      <p class="foot-note" style="text-align:left">Plan, Einkaufslisten, kcal und Protein und das Vorkochen sind schon angepasst.</p>
+      <div class="sheet-foot"><button class="btn primary" data-close>Übernehmen</button></div>`;
+  };
+  ctx.onClick = async (e) => {
+    const u = e.target.closest('[data-subundo]');
+    if (u) { const id = u.dataset.subundo; if (id.startsWith('i:')) delete state.subs[id.slice(2)]; else delete state.dishSubs[id.slice(2)]; save(); toast('Original wiederhergestellt'); refreshAll(); return; }
+    const b = e.target.closest('[data-subnext]'); if (!b) return;
+    const id = b.dataset.subnext;
+    ctx.err = null;
+    if (id.startsWith('i:')) await nextIngSub(id.slice(2), ctx); else await nextDishSub(id.slice(2), ctx);
+  };
+  openSheet(ctx);
+  autoAI();
+}
+const refreshAll = () => { if (sheetCtx) renderSheet(); rerenderKeepScroll(); };
+async function nextIngSub(k, ctx) {
+  const s = state.subs[k]; if (!s) return;
+  const order = [...validOpts(k), 'ai'];
+  const next = order[(order.indexOf(s.opt) + 1) % order.length];
+  if (next !== 'ai') { s.opt = next; save(); haptic(); refreshAll(); return; }
+  const id = 'i:' + k;
+  ctx.busy[id] = true; refreshAll();
+  try {
+    const tried = [...validOpts(k).map(i => SUBS[k].opts[i].name), s.ai && s.ai.name].filter(Boolean);
+    const o = await aiIngredientSub(k, tried);
+    if (o) { s.ai = o; s.opt = 'ai'; save(); }
+    else ctx.err = { kind: 'warn', icon: 'info', html: 'Die KI hatte gerade keinen passenden Ersatz. Probier es nochmal.' };
+  } catch (err) { ctx.err = friendlyError(err); if (validOpts(k).length) s.opt = validOpts(k)[0]; }
+  delete ctx.busy[id]; refreshAll();
+}
+async function nextDishSub(mealId, ctx) {
+  const s = state.dishSubs[mealId]; if (!s) return;
+  const alts = altsFor(mealId);
+  const cur = typeof s.alt === 'number' ? s.alt : -1;
+  if (s.alt !== 'ai' && cur + 1 < alts.length) { s.alt = cur + 1; s.dish = alts[s.alt]._raw || alts[s.alt]; save(); haptic(); refreshAll(); return; }
+  const id = 'd:' + mealId;
+  if (ctx.busy[id]) return;
+  ctx.busy[id] = true; refreshAll();
+  try {
+    const list = await generateIdeas(mealId, [...alts.map(a => a.title), s.dish && s.dish.title].filter(Boolean));
+    if (list.length) { s.dish = list[0]; s.alt = 'ai'; save(); }
+    else ctx.err = { kind: 'warn', icon: 'info', html: 'Die KI hatte gerade keinen passenden Ersatz. Probier es nochmal.' };
+  } catch (err) {
+    ctx.err = friendlyError(err);
+    if (alts.length) { s.alt = 0; s.dish = alts[0]._raw || alts[0]; save(); }
+  }
+  delete ctx.busy[id]; refreshAll();
+}
+async function aiIngredientSub(k, tried) {
+  const ref = SUBS[k].ref;
+  const dishes = planUses(k).map(id => MEALS[id].title).slice(0, 5).join('; ');
+  const r = rangeOf({ kcal: ref.kcal, protein: ref.protein });
+  const prompt = `${aiContext()}
+
+Ersetze die Zutat "${ingName(k)}" (${fmtQty(ref.n, ref.unit)}, ca. ${ref.kcal} kcal, ${ref.protein} g Protein). Sie steckt in: ${dishes || 'seinen Gerichten'}.
+Bedingungen:
+- genau 1 Ersatz für genau diese Menge, ähnliche Werte: ${Math.max(0, r.lo)}–${r.hi} kcal, ${r.plo}–${r.phi} g Protein
+- in seinem Stil, einfach, bei Lidl/Netto erhältlich
+- nicht: ${tried.join(', ') || '-'}
+
+Antworte NUR mit JSON:
+{"name":"Ersatz (max. 3 Wörter)","menge":Zahl,"einheit":"g|ml|Stück|Scheiben|EL|TL|Portion","kcal":Zahl,"protein":Zahl,"wort":"Wort, das im Gerichtnamen statt ${ingName(k)} stehen soll"}`;
+  const g = await callGemini(prompt, null);
+  const name = String(g.name || '').slice(0, 40).trim();
+  const menge = num(g.menge);
+  if (!name || !menge) return null;
+  const o = { name, ing: [[matchIng(name), menge, String(g.einheit || 'g')]], kcal: Math.round(num(g.kcal)), protein: Math.round(num(g.protein)), word: String(g.wort || name).slice(0, 30), words: [], ai: true };
+  return optionClean(o) ? o : null;
 }
 
 /* ================= BURGER-KONTO ================= */
@@ -1168,7 +1478,7 @@ function viewPrep() {
     const p = state.prep;
     return `
       <p class="lead">Vorkochen läuft. An diesen Tagen ist das Hauptgericht um 18:30 ersetzt – alles andere bleibt wie im Plan.</p>
-      <div class="group">${p.plan.map(x => storageRow(x, p.dishes[x.dish].title)).join('')}</div>
+      <div class="group">${p.plan.map(x => storageRow(x, prepShown(x.dish).title)).join('')}</div>
       <div class="gap-24"></div>
       <div class="btn-stack"><button class="btn primary" data-nav="session">${ic('clock', 'sm')}Kochsession öffnen</button><button class="btn danger" data-prepend>Vorkochen beenden</button></div>
       <p class="foot-note">Beim Beenden gelten wieder dein Plan und deine vorherigen Tausche.</p>`;
@@ -1176,8 +1486,8 @@ function viewPrep() {
   if (!prepDraft.days) { const t = realDayIdx(); prepDraft.days = [t, (t + 1) % 7, (t + 2) % 7, (t + 3) % 7]; }
   const days = prepDraft.days;
   const target = prepTarget(days);
-  const favs = state.favorites.filter(f => fitsMeal(f, target) && !dislikeHit(f));
-  const builtIn = PREP_DISHES.map(b => cleanDish({ ...b, prepId: b.id, src: 'prep' })).filter(d => !dislikeHit(d) && !isFav(d.title));
+  const favs = state.favorites.map(adaptDish).filter(f => fitsMeal(f, target) && !dislikeHit(f));
+  const builtIn = PREP_DISHES.map(b => adaptDish(cleanDish({ ...b, prepId: b.id, src: 'prep' }))).filter(d => !dislikeHit(d) && !isFav(d.title));
   const ai = prepDraft.aiList.filter(d => !isFav(d.title));
   const all = [...favs, ...builtIn, ...ai];
   prepDraft._all = all;
@@ -1285,7 +1595,7 @@ function viewSession() {
       </div>`;
     }).join('')}</div>
     <div class="label">Boxen</div>
-    <div class="group">${p.plan.map(x => storageRow(x, p.dishes[x.dish].title)).join('')}</div>
+    <div class="group">${p.plan.map(x => storageRow(x, prepShown(x.dish).title)).join('')}</div>
     <div class="label">Sicher lagern</div>
     <div class="group plain">
       <div class="row">${ic('droplet', 'sm faint')}<span class="grow small">Kühlschrank nur für die ersten 3 Tage, alles danach einfrieren.</span></div>
@@ -1475,7 +1785,7 @@ const AFTER = {
 };
 
 /* ================= Klicks ================= */
-const CLICK_SEL = '[data-nav],[data-day],[data-eat],[data-have],[data-shop],[data-shopday],[data-shopquick],[data-mode],[data-capply],[data-swap],[data-favmeal],[data-ideastar],[data-ideaapply],[data-favstar],[data-favapply],[data-favdel],[data-dldel],[data-dlquick],[data-badtoday],[data-badday],[data-cheatpick],[data-cheatdel],[data-unweek],[data-prepswitch],[data-prepday],[data-ostar],[data-prepopt],[data-prepai],[data-prepstart],[data-prepend],[data-step],[data-timer],[data-wake]';
+const CLICK_SEL = '[data-nav],[data-day],[data-eat],[data-have],[data-shop],[data-shopday],[data-shopquick],[data-mode],[data-capply],[data-swap],[data-favmeal],[data-ideastar],[data-ideaapply],[data-favstar],[data-favapply],[data-favdel],[data-dldel],[data-subsheet],[data-dlquick],[data-badtoday],[data-badday],[data-cheatpick],[data-cheatdel],[data-unweek],[data-prepswitch],[data-prepday],[data-ostar],[data-prepopt],[data-prepai],[data-prepstart],[data-prepend],[data-step],[data-timer],[data-wake]';
 document.addEventListener('click', (e) => {
   if (e.target.closest('#sheet')) return;
   const t = e.target.closest(CLICK_SEL);
@@ -1501,7 +1811,8 @@ document.addEventListener('click', (e) => {
   if (d.favstar !== undefined) { const f = state.favorites[+d.favstar]; if (f) toggleFav(f); rerenderKeepScroll(); return; }
   if (d.favapply !== undefined) { openApply(state.favorites[+d.favapply]); return; }
   if (d.favdel !== undefined) { const f = state.favorites[+d.favdel]; if (f && confirm(`„${f.title}“ aus Meine Gerichte entfernen?`)) { state.favorites.splice(+d.favdel, 1); save(); rerenderKeepScroll(); } return; }
-  if (d.dldel !== undefined) { const v = state.dislikes.splice(+d.dldel, 1); save(); Object.keys(aiCache).forEach(k => delete aiCache[k]); rerenderKeepScroll(); toast(`„${v[0]}“ gelöscht`); return; }
+  if (d.dldel !== undefined) { removeDislike(+d.dldel); rerenderKeepScroll(); return; }
+  if (d.subsheet !== undefined) { openSubSheet(null); return; }
   if (d.dlquick) { addDislike(d.dlquick); rerenderKeepScroll(); return; }
   if (d.badtoday !== undefined) { const rec = dayRecord(); rec.bad = !rec.bad; save(); rerenderKeepScroll(); haptic(); return; }
   if (d.badday) { const rec = state.days[d.badday]; if (rec) { rec.bad = !rec.bad; save(); rerenderKeepScroll(); } return; }
@@ -1535,7 +1846,7 @@ document.addEventListener('click', (e) => {
   if (d.prepstart !== undefined) {
     const chosen = prepDraft._all.filter(x => prepDraft.sel.includes(favKey(x.title)));
     if (!chosen.length || !prepDraft.days.length) return;
-    startPrep(prepDraft.days, chosen);
+    startPrep(prepDraft.days, chosen.map(x => x._raw || x));
     prepDraft.sel = []; prepDraft.aiList = []; prepDraft.days = null; prepDraft.touched = false;
     toast('Vorkochen gestartet'); go('session'); return;
   }
@@ -1569,9 +1880,11 @@ function autoEndPrep() { if (prepActive() && state.prep.plan.every(p => p.date <
     save();
   }
   autoEndPrep();
+  const fresh = recomputeSubs();
   const r = location.hash.slice(1);
   route = TITLES[r] ? r : 'heute';
   render(true);
+  if (fresh.length) setTimeout(() => openSubSheet(null), 350);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const hadController = !!navigator.serviceWorker.controller;
     let reloaded = false;

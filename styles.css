@@ -505,3 +505,5 @@ body.noscroll { overflow: hidden; }
 .ck-row .qty.pack { white-space: normal; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.25; max-width: 40%; }
 .ck-row .qty.pack small { font-size: 13px; font-weight: 500; color: var(--text-2); }
 .ck-row.on .qty.pack small { color: var(--text-3); }
+.tl-swap.warn { color: var(--warn); }
+.tl-swap[data-nav] { cursor: pointer; }
